@@ -1,0 +1,200 @@
+// run
+
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+type failure struct{}
+
+func (*failure) Error() string { return "failure" }
+
+var failed error = new(failure)
+var calls int
+
+func step[T any](value T, err error) (T, error) {
+	calls++
+	return value, err
+}
+
+func check(err error) error {
+	calls++
+	return err
+}
+
+func compute[T any](value T, err error) (result T, count int, e error) {
+	count = 7
+	var nil = 10 // must not affect the implicit error check
+	var error = 20
+	value, e = step(value, e)
+	value = step(value, err) ?
+	check(e) ?
+	return value, count + nil + error, e
+}
+
+func namedResult(err error) (value int, e error) {
+	value = 7
+	defer func() {
+		if e == failed && value != 0 {
+			panic("defer saw nonzero result on error")
+		}
+	}()
+	check(err) ?
+	return
+}
+
+func withIterator() error {
+	seq := func(yield func(int) bool) {
+		if !yield(1) {
+			return
+		}
+		panic("iterator was not stopped")
+	}
+	for n := range seq {
+		if n == 1 {
+			check(failed) ?
+		}
+	}
+	return nil
+}
+
+func labeled() (int, error) {
+	goto start
+start:
+	x := step(7, nil) ?
+	return x, nil
+}
+
+func handled(fail error) int {
+	value := step(7, fail) ? err {
+		check(err) ? cleanupErr {
+			if cleanupErr != err {
+				panic("wrong handler binding")
+			}
+			return value + 1
+		}
+	}
+	return value
+}
+
+func breaksFromHandler() bool {
+	for {
+		check(failed) ? { break }
+		return false
+	}
+	return true
+}
+
+func combine[T any](prefix string, value T) (string, T) {
+	return prefix, value
+}
+
+func variadicCall(prefix string, values ...int) int {
+	return len(prefix) + len(values)
+}
+
+func main() {
+	if got, n, err := compute("ok", nil); got != "ok" || n != 37 || err != nil || calls != 3 {
+		panic("wrong success result or call count")
+	}
+	if got, n, err := compute("ignored", failed); got != "" || n != 0 || err != failed || calls != 5 {
+		panic("wrong failure result or call count")
+	}
+	if value, err := namedResult(failed); value != 0 || err != failed {
+		panic("wrong named results")
+	}
+	if err := withIterator(); err != failed {
+		panic("error did not propagate out of iterator loop")
+	}
+	if got, err := labeled(); got != 7 || err != nil {
+		panic("labeled short declaration failed")
+	}
+	f := func() (any, error) {
+		var value any
+		value = step(9, nil) ?
+		return value, nil
+	}
+	if got, err := f(); got != 9 || err != nil {
+		panic("assignment conversion in function literal failed")
+	}
+	if handled(failed) != 8 || handled(nil) != 7 || !breaksFromHandler() {
+		panic("wrong custom handler result")
+	}
+	if prefix, value := combine(value: 3, prefix: "ok"); prefix != "ok" || value != 3 {
+		panic("wrong named argument order")
+	}
+	if prefix, value := combine(5, prefix: "ok"); prefix != "ok" || value != 5 {
+		panic("positional argument did not fill the unreserved slot")
+	}
+	if variadicCall(prefix: "hi", []int{1, 2, 3}...) != 5 {
+		panic("wrong variadic named call result")
+	}
+	var typedNil *failure
+	if _, err := namedResult(typedNil); err == nil {
+		panic("typed nil must propagate as a non-nil error interface")
+	}
+	testMultipleResults()
+}
+
+func readConfig[T any](value T, cause error) (string, T, bool, error) {
+	calls++
+	return "localhost", value, true, cause
+}
+
+func loadConfig(cause error) (string, int, error) {
+	host, port, _ := (readConfig(8080, cause)) ?
+	return host, port, nil
+}
+
+func assignConfig(cause error, target func() *string) (value any, ok bool, err error) {
+	*target(), value, ok = readConfig(8080, cause) ?
+	return
+}
+
+func handleConfig() (string, int) {
+	host, port, ok := readConfig(8080, failed) ? err {
+		if err != failed || host != "localhost" || port != 8080 || !ok {
+			panic("wrong values in multi-result handler")
+		}
+		host, port = "fallback", 80
+	}
+	return host, port
+}
+
+func discardConfig(cause error) error {
+	readConfig(8080, cause) ?
+	return nil
+}
+
+func testMultipleResults() {
+	before := calls
+	if host, port, err := loadConfig(nil); host != "localhost" || port != 8080 || err != nil {
+		panic("wrong multi-result short declaration")
+	}
+	if host, port, err := loadConfig(failed); host != "" || port != 0 || err != failed {
+		panic("wrong multi-result propagation")
+	}
+
+	var host string
+	targetCalls := 0
+	target := func() *string {
+		targetCalls++
+		return &host
+	}
+	if value, ok, err := assignConfig(failed, target); value != nil || ok || err != failed || targetCalls != 0 {
+		panic("failed multi-result assignment evaluated its target")
+	}
+	if value, ok, err := assignConfig(nil, target); host != "localhost" || value != 8080 || !ok || err != nil || targetCalls != 1 {
+		panic("wrong multi-result assignment")
+	}
+	if host, port := handleConfig(); host != "fallback" || port != 80 {
+		panic("wrong multi-result handler output")
+	}
+	if discardConfig(nil) != nil || discardConfig(failed) != failed {
+		panic("discarding values changed error propagation")
+	}
+	if calls != before+7 {
+		panic("a multi-result call was not evaluated exactly once")
+	}
+}

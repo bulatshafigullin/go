@@ -43,6 +43,7 @@ import (
 	"cmd/go/internal/modinfo"
 	"cmd/go/internal/modload"
 	"cmd/go/internal/search"
+	"cmd/go/internal/sopposrc"
 	"cmd/go/internal/str"
 	"cmd/go/internal/trace"
 	"cmd/go/internal/vcs"
@@ -1430,7 +1431,7 @@ HaveGoMod:
 func hasGoFiles(dir string) bool {
 	files, _ := os.ReadDir(dir)
 	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".go") {
+		if !f.IsDir() && sopposrc.IsSource(f.Name()) {
 			return true
 		}
 	}
@@ -1762,7 +1763,7 @@ func (p *Package) exeFromFiles() string {
 		return ""
 	}
 	_, elem := filepath.Split(src)
-	return elem[:len(elem)-len(".go")]
+	return strings.TrimSuffix(elem, filepath.Ext(elem))
 }
 
 // DefaultExecName returns the default executable name for a package
@@ -2958,7 +2959,7 @@ func PackagesAndErrors(ld *modload.Loader, ctx context.Context, opts PackageOpts
 		// Listing is only supported with all patterns referring to either:
 		// - Files that are part of the same directory.
 		// - Explicit package paths or patterns.
-		if strings.HasSuffix(p, ".go") {
+		if sopposrc.IsSource(p) {
 			// We need to test whether the path is an actual Go file and not a
 			// package path or pattern ending in '.go' (see golang.org/issue/34653).
 			if fi, err := fsys.Stat(p); err == nil && !fi.IsDir() {
@@ -3301,13 +3302,13 @@ func GoFilesPackage(ld *modload.Loader, ctx context.Context, opts PackageOpts, g
 	modload.Init(ld)
 
 	for _, f := range gofiles {
-		if !strings.HasSuffix(f, ".go") {
+		if !sopposrc.IsSource(f) {
 			pkg := new(Package)
 			pkg.Internal.Local = true
 			pkg.Internal.CmdlineFiles = true
 			pkg.Name = f
 			pkg.Error = &PackageError{
-				Err: fmt.Errorf("named files must be .go files: %s", pkg.Name),
+				Err: fmt.Errorf("named files must be .go or .sop files: %s", pkg.Name),
 			}
 			pkg.Incomplete = true
 			return pkg

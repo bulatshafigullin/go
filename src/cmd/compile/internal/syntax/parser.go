@@ -23,11 +23,13 @@ type parser struct {
 	pragh PragmaHandler
 	scanner
 
-	base      *PosBase // current position base
-	first     error    // first error encountered
-	errcnt    int      // number of errors encountered
-	pragma    Pragma   // pragmas
-	goVersion string   // Go version from //go:build line
+	base               *PosBase // current position base
+	first              error    // first error encountered
+	errcnt             int      // number of errors encountered
+	pragma             Pragma   // pragmas
+	goVersion          string   // Go version from //go:build line
+	hasAttributes      bool
+	needsSoppoLowering bool // saw a postfix ? expression or guard
 
 	top    bool   // in top of file (before package clause)
 	fnest  int    // function nesting level (for error handling)
@@ -41,6 +43,10 @@ func (p *parser) init(file *PosBase, r io.Reader, errh ErrorHandler, pragh Pragm
 	p.errh = errh
 	p.mode = mode
 	p.pragh = pragh
+	scanMode := directives
+	if mode&soppo != 0 {
+		scanMode |= soppoTokens
+	}
 	p.scanner.init(
 		r,
 		// Error and directive handler for scanner.
@@ -86,7 +92,7 @@ func (p *parser) init(file *PosBase, r io.Reader, errh ErrorHandler, pragh Pragm
 				}
 			}
 		},
-		directives,
+		scanMode,
 	)
 
 	p.base = file
@@ -309,7 +315,7 @@ func tokstring(tok token) string {
 		return "semicolon or newline"
 	}
 	s := tok.String()
-	if _Break <= tok && tok <= _Var {
+	if _Break <= tok && tok <= _Var || tok == _Enum || tok == _Match || tok == _Guard {
 		return "keyword " + s
 	}
 	return s
@@ -335,6 +341,8 @@ const stopset uint64 = 1<<_Break |
 	1<<_Return |
 	1<<_Select |
 	1<<_Switch |
+	1<<_Match |
+	1<<_Guard |
 	1<<_Type |
 	1<<_Var
 
@@ -431,6 +439,10 @@ func (p *parser) fileOrNil() *File {
 	// { ( ImportDecl | TopLevelDecl ) ";" }
 	prev := _Import
 	for p.tok != _EOF {
+		attrs := p.attributeList()
+		if len(attrs) != 0 && p.tok != _Func && p.tok != _Type {
+			p.errorAt(attrs[0].Pos(), "attributes must precede a function or type declaration")
+		}
 		if p.tok == _Import && prev != _Import {
 			p.syntaxError("imports must appear before other declarations")
 		}
@@ -447,6 +459,14 @@ func (p *parser) fileOrNil() *File {
 
 		case _Type:
 			p.next()
+			if len(attrs) != 0 && p.tok == _Lparen {
+				p.errorAt(attrs[0].Pos(), "put attributes on individual types inside the declaration group")
+			} else if len(attrs) != 0 {
+				d := p.typeDecl(nil).(*TypeDecl)
+				d.Attrs = append(attrs, d.Attrs...)
+				f.DeclList = append(f.DeclList, d)
+				break
+			}
 			f.DeclList = p.appendGroup(f.DeclList, p.typeDecl)
 
 		case _Var:
@@ -456,6 +476,7 @@ func (p *parser) fileOrNil() *File {
 		case _Func:
 			p.next()
 			if d := p.funcDeclOrNil(); d != nil {
+				d.Attrs = attrs
 				f.DeclList = append(f.DeclList, d)
 			}
 
@@ -483,6 +504,8 @@ func (p *parser) fileOrNil() *File {
 
 	p.clearPragma()
 	f.EOF = p.pos()
+	f.NeedsSoppoLowering = p.needsSoppoLowering
+	f.HasAttributes = p.hasAttributes
 
 	return f
 }
@@ -604,6 +627,23 @@ func (p *parser) constDecl(group *Group) Decl {
 	return d
 }
 
+// attributeList parses [Attribute] prefixes in Soppo files. The implicit
+// semicolon after a closing bracket can separate the prefix from its target.
+func (p *parser) attributeList() (attrs []Expr) {
+	if p.mode&soppo == 0 {
+		return nil
+	}
+	for p.got(_Lbrack) {
+		p.hasAttributes = true
+		attrs = append(attrs, p.expr())
+		p.want(_Rbrack)
+		if p.tok == _Semi && p.lit == "newline" {
+			p.next()
+		}
+	}
+	return attrs
+}
+
 // TypeSpec = identifier [ TypeParams ] [ "=" ] Type .
 func (p *parser) typeDecl(group *Group) Decl {
 	if trace {
@@ -611,6 +651,9 @@ func (p *parser) typeDecl(group *Group) Decl {
 	}
 
 	d := new(TypeDecl)
+	if group != nil {
+		d.Attrs = p.attributeList()
+	}
 	d.pos = p.pos()
 	d.Group = group
 	d.Pragma = p.takePragma()
@@ -683,6 +726,8 @@ func (p *parser) typeDecl(group *Group) Decl {
 		d.Type = p.badExpr()
 		p.syntaxError("in type declaration")
 		p.advance(_Semi, _Rparen)
+	} else if t, ok := d.Type.(*EnumType); ok && (d.Alias || len(d.TParamList) != 0) {
+		p.syntaxErrorAt(t.Pos(), "enum declarations cannot be generic or aliases")
 	}
 
 	return d
@@ -1215,7 +1260,7 @@ loop:
 			t.pos = pos
 			p.next()
 			t.Fun = x
-			t.ArgList, t.HasDots = p.argList()
+			t.ArgList, t.ArgNames, t.HasDots = p.argList()
 			x = t
 
 		case _Lbrace:
@@ -1402,6 +1447,9 @@ func (p *parser) typeOrNil() Expr {
 	case _Struct:
 		return p.structType()
 
+	case _Enum:
+		return p.enumType()
+
 	case _Interface:
 		return p.interfaceType()
 
@@ -1528,6 +1576,26 @@ func (p *parser) chanElem() Expr {
 	return typ
 }
 
+// EnumType = "enum" "{" { identifier ";" } "}" .
+func (p *parser) enumType() *EnumType {
+	t := new(EnumType)
+	t.pos = p.pos()
+	p.want(_Enum)
+	p.want(_Lbrace)
+	t.Rbrace = p.list("enum variant list", _Semi, _Rbrace, func() bool {
+		attrs := p.attributeList()
+		if len(attrs) != 0 && t.VariantAttrs == nil {
+			t.VariantAttrs = make([][]Expr, len(t.Variants))
+		}
+		if t.VariantAttrs != nil {
+			t.VariantAttrs = append(t.VariantAttrs, attrs)
+		}
+		t.Variants = append(t.Variants, p.name())
+		return false
+	})
+	return t
+}
+
 // StructType = "struct" "{" { FieldDecl ";" } "}" .
 func (p *parser) structType() *StructType {
 	if trace {
@@ -1540,7 +1608,12 @@ func (p *parser) structType() *StructType {
 	p.want(_Struct)
 	p.want(_Lbrace)
 	p.list("struct type", _Semi, _Rbrace, func() bool {
+		attrs := p.attributeList()
+		start := len(typ.FieldList)
 		p.fieldDecl(typ)
+		for _, field := range typ.FieldList[start:] {
+			field.Attrs = attrs
+		}
 		return false
 	})
 
@@ -2138,7 +2211,9 @@ func (p *parser) badExpr() *BadExpr {
 // Statements
 
 // SimpleStmt = EmptyStmt | ExpressionStmt | SendStmt | IncDecStmt | Assignment | ShortVarDecl .
-func (p *parser) simpleStmt(lhs Expr, keyword token) SimpleStmt {
+// A standalone expression, assignment, or short declaration in a statement list
+// may also end with ?.
+func (p *parser) simpleStmt(lhs Expr, keyword token, allowTry bool) SimpleStmt {
 	if trace {
 		defer p.trace("simpleStmt")()
 	}
@@ -2181,10 +2256,13 @@ func (p *parser) simpleStmt(lhs Expr, keyword token) SimpleStmt {
 			return s
 
 		default:
-			// expr
+			// expr ["?"]
 			s := new(ExprStmt)
 			s.pos = lhs.Pos()
 			s.X = lhs
+			if allowTry {
+				s.X = p.tryExpr(lhs)
+			}
 			return s
 		}
 	}
@@ -2218,6 +2296,9 @@ func (p *parser) simpleStmt(lhs Expr, keyword token) SimpleStmt {
 			}
 		}
 
+		if allowTry {
+			rhs = p.tryExpr(rhs)
+		}
 		return p.newAssignStmt(pos, op, lhs, rhs)
 
 	default:
@@ -2232,6 +2313,40 @@ func (p *parser) simpleStmt(lhs Expr, keyword token) SimpleStmt {
 		s.X = lhs
 		return s
 	}
+}
+
+// tryExpr parses the optional ? at the end of an ordinary simple statement.
+func (p *parser) tryExpr(x Expr) Expr {
+	if p.tok != _Question {
+		return x
+	}
+	p.needsSoppoLowering = true
+	t := new(TryExpr)
+	t.pos = p.pos()
+	t.X = x
+	p.next()
+	if p.tok == _Name {
+		t.ErrName = p.name()
+	}
+	if t.ErrName != nil || p.tok == _Lbrace {
+		t.Handler = p.blockStmt("after ?")
+	}
+	return t
+}
+
+// GuardStmt = "guard" ExpressionList ":=" Expression "else" Block .
+func (p *parser) guardStmt() *GuardStmt {
+	p.needsSoppoLowering = true
+	s := new(GuardStmt)
+	s.pos = p.pos()
+	p.want(_Guard)
+	lhs := p.exprList()
+	pos := p.pos()
+	p.want(_Define)
+	s.Bind = p.newAssignStmt(pos, Def, lhs, p.expr())
+	p.want(_Else)
+	s.Else = p.blockStmt("guard else")
+	return s
 }
 
 func (p *parser) newRangeClause(lhs Expr, def bool) *RangeClause {
@@ -2359,7 +2474,7 @@ func (p *parser) header(keyword token) (init SimpleStmt, cond Expr, post SimpleS
 		if p.got(_Var) {
 			p.syntaxError(fmt.Sprintf("var declaration not allowed in %s initializer", keyword.String()))
 		}
-		init = p.simpleStmt(nil, keyword)
+		init = p.simpleStmt(nil, keyword, false)
 		// If we have a range clause, we are done (can only happen for keyword == _For).
 		if _, ok := init.(*RangeClause); ok {
 			p.xnest = outer
@@ -2390,17 +2505,17 @@ func (p *parser) header(keyword token) (init SimpleStmt, cond Expr, post SimpleS
 					p.syntaxError("expected for loop condition")
 					goto done
 				}
-				condStmt = p.simpleStmt(nil, 0 /* range not permitted */)
+				condStmt = p.simpleStmt(nil, 0 /* range not permitted */, false)
 			}
 			p.want(_Semi)
 			if p.tok != _Lbrace {
-				post = p.simpleStmt(nil, 0 /* range not permitted */)
+				post = p.simpleStmt(nil, 0 /* range not permitted */, false)
 				if a, _ := post.(*AssignStmt); a != nil && a.Op == Def {
 					p.syntaxErrorAt(a.Pos(), "cannot declare in post statement of for loop")
 				}
 			}
 		} else if p.tok != _Lbrace {
-			condStmt = p.simpleStmt(nil, keyword)
+			condStmt = p.simpleStmt(nil, keyword, false)
 		}
 	} else {
 		condStmt = init
@@ -2487,10 +2602,15 @@ func (p *parser) switchStmt() *SwitchStmt {
 	s := new(SwitchStmt)
 	s.pos = p.pos()
 
-	s.Init, s.Tag, _ = p.header(_Switch)
+	keyword := p.tok
+	s.Match = keyword == _Match
+	s.Init, s.Tag, _ = p.header(keyword)
+	if s.Match && s.Tag == nil {
+		p.syntaxErrorAt(s.Pos(), "match requires a unit enum expression")
+	}
 
 	if !p.got(_Lbrace) {
-		p.syntaxError("missing { after switch clause")
+		p.syntaxError("missing { after " + keyword.String() + " clause")
 		p.advance(_Case, _Default, _Rbrace)
 	}
 	for p.tok != _EOF && p.tok != _Rbrace {
@@ -2563,7 +2683,7 @@ func (p *parser) commClause() *CommClause {
 	switch p.tok {
 	case _Case:
 		p.next()
-		c.Comm = p.simpleStmt(nil, 0)
+		c.Comm = p.simpleStmt(nil, 0, false)
 
 		// The syntax restricts the possible simple statements here to:
 		//
@@ -2610,7 +2730,7 @@ func (p *parser) stmtOrNil() Stmt {
 		if label, ok := lhs.(*Name); ok && p.tok == _Colon {
 			return p.labeledStmtOrNil(label)
 		}
-		return p.simpleStmt(lhs, 0)
+		return p.simpleStmt(lhs, 0, true)
 	}
 
 	switch p.tok {
@@ -2633,18 +2753,18 @@ func (p *parser) stmtOrNil() Stmt {
 	case _Operator, _Star:
 		switch p.op {
 		case Add, Sub, Mul, And, Xor, Not:
-			return p.simpleStmt(nil, 0) // unary operators
+			return p.simpleStmt(nil, 0, true) // unary operators
 		}
 
 	case _Literal, _Func, _Lparen, // operands
 		_Lbrack, _Struct, _Map, _Chan, _Interface, // composite types
 		_Arrow: // receive operator
-		return p.simpleStmt(nil, 0)
+		return p.simpleStmt(nil, 0, true)
 
 	case _For:
 		return p.forStmt()
 
-	case _Switch:
+	case _Switch, _Match:
 		return p.switchStmt()
 
 	case _Select:
@@ -2652,6 +2772,9 @@ func (p *parser) stmtOrNil() Stmt {
 
 	case _If:
 		return p.ifStmt()
+
+	case _Guard:
+		return p.guardStmt()
 
 	case _Fallthrough:
 		s := new(BranchStmt)
@@ -2727,14 +2850,29 @@ func (p *parser) stmtList() (list []Stmt) {
 // The last argument may be followed by "...".
 //
 // argList = [ arg { "," arg } [ "..." ] [ "," ] ] ")" .
-func (p *parser) argList() (list []Expr, hasDots bool) {
+func (p *parser) argList() (list []Expr, names []*Name, hasDots bool) {
 	if trace {
 		defer p.trace("argList")()
 	}
 
 	p.xnest++
 	p.list("argument list", _Comma, _Rparen, func() bool {
-		list = append(list, p.expr())
+		x := p.expr()
+		var name *Name
+		if p.mode&soppo != 0 && p.tok == _Colon {
+			name, _ = x.(*Name)
+			if name == nil {
+				p.syntaxError("expected parameter name before :")
+			} else if names == nil {
+				names = make([]*Name, len(list), len(list)+1)
+			}
+			p.next()
+			x = p.expr()
+		}
+		if names != nil {
+			names = append(names, name)
+		}
+		list = append(list, x)
 		hasDots = p.got(_DotDotDot)
 		return hasDots
 	})

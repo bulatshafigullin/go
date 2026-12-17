@@ -313,6 +313,7 @@ func (c *DeepCopier) CopyConstDecl(d *syntax.ConstDecl) *syntax.ConstDecl {
 
 func (c *DeepCopier) CopyFuncDecl(d *syntax.FuncDecl) *syntax.FuncDecl {
 	newD := &syntax.FuncDecl{
+		MustUse:    d.MustUse,
 		Pragma:     d.Pragma,
 		Recv:       c.CopyField(d.Recv),
 		Name:       c.CopyName(d.Name, true),
@@ -429,7 +430,16 @@ func (c *DeepCopier) CopyExpr(e syntax.Expr) syntax.Expr {
 		for _, a := range e.ArgList {
 			newCall.ArgList = append(newCall.ArgList, c.CopyExpr(a))
 		}
+		for _, n := range e.ArgNames {
+			newCall.ArgNames = append(newCall.ArgNames, c.CopyName(n, false))
+		}
 		newE = newCall
+	case *syntax.TryExpr:
+		t := &syntax.TryExpr{X: c.CopyExpr(e.X), ErrName: c.CopyName(e.ErrName, true)}
+		if e.Handler != nil {
+			t.Handler = c.CopyStmt(e.Handler).(*syntax.BlockStmt)
+		}
+		newE = t
 	case *syntax.ListExpr:
 		newList := &syntax.ListExpr{}
 		for _, el := range e.ElemList {
@@ -442,6 +452,12 @@ func (c *DeepCopier) CopyExpr(e syntax.Expr) syntax.Expr {
 		newE = &syntax.SliceType{Elem: c.CopyExpr(e.Elem)}
 	case *syntax.DotsType:
 		newE = &syntax.DotsType{Elem: c.CopyExpr(e.Elem)}
+	case *syntax.EnumType:
+		newEnum := &syntax.EnumType{Rbrace: e.Rbrace}
+		for _, n := range e.Variants {
+			newEnum.Variants = append(newEnum.Variants, c.CopyName(n, true))
+		}
+		newE = newEnum
 	case *syntax.StructType:
 		newE = &syntax.StructType{
 			FieldList: c.CopyFieldList(e.FieldList),
@@ -511,6 +527,7 @@ func (c *DeepCopier) CopyStmt(s syntax.Stmt) syntax.Stmt {
 		}
 	case *syntax.SwitchStmt:
 		newS = &syntax.SwitchStmt{
+			Match:  s.Match,
 			Init:   c.CopySimpleStmt(s.Init),
 			Tag:    c.CopyExpr(s.Tag),
 			Body:   c.CopyCaseClauses(s.Body),
@@ -523,6 +540,8 @@ func (c *DeepCopier) CopyStmt(s syntax.Stmt) syntax.Stmt {
 		}
 	case *syntax.EmptyStmt:
 		newS = &syntax.EmptyStmt{}
+	case *syntax.GuardStmt:
+		newS = &syntax.GuardStmt{Bind: c.CopySimpleStmt(s.Bind).(*syntax.AssignStmt), Else: c.CopyBlockStmt(s.Else)}
 	case *syntax.LabeledStmt:
 		newS = &syntax.LabeledStmt{Label: c.CopyName(s.Label, true), Stmt: c.CopyStmt(s.Stmt)} // Labels are defs
 	case *syntax.BlockStmt:

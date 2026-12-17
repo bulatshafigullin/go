@@ -1,0 +1,49 @@
+// errorcheck
+
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package p
+
+func pair() (int, bool) { return 1, true }
+func triple() (int, int, bool) { return 1, 2, true }
+func wrong() (int, error) { return 1, nil }
+
+func badOperands() {
+	guard x := wrong() else { return } // ERROR "guard requires at least one value followed by bool"
+	guard y := 42 else { return } // ERROR "guard requires at least one value followed by bool"
+	guard z := triple() else { return } // ERROR "guard assignment mismatch: 1 variable but 2 values before bool"
+	guard a, b := pair() else { return } // ERROR "guard assignment mismatch: 2 variables but 1 value before bool"
+	_, _, _, _, _ = x, y, z, a, b
+}
+
+func fallsThrough() {
+	guard x := pair() else {} // ERROR "guard else block must exit without falling through"
+	_ = x
+}
+
+func innerBreak() {
+	guard x := pair() else {
+		switch {
+		default:
+			break
+		}
+	} // ERROR "guard else block must exit without falling through"
+	_ = x
+}
+
+func notInScope() {
+	guard x := pair() else {
+		_ = x // ERROR "undefined: x"
+		return
+	}
+	_ = x
+}
+
+func missingReturn() int {
+	for {
+		guard x := pair() else { break }
+		_ = x
+	}
+} // ERROR "missing return"

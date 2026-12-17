@@ -39,7 +39,7 @@ func TestTokens(t *testing.T) {
 	for _, want := range sampleTokens {
 		got.init(strings.NewReader(want.src), func(line, col uint, msg string) {
 			t.Errorf("%s:%d:%d: %s", want.src, line, col, msg)
-		}, 0)
+		}, soppoTokens)
 		got.next()
 		if got.tok != want.tok {
 			t.Errorf("%s: got %s; want %s", want.src, got.tok, want.tok)
@@ -99,7 +99,7 @@ func TestEmbeddedTokens(t *testing.T) {
 	var src string
 	got.init(&buf, func(line, col uint, msg string) {
 		t.Fatalf("%s:%d:%d: %s", src, line, col, msg)
-	}, 0)
+	}, soppoTokens)
 	got.next()
 	for i, want := range sampleTokens {
 		src = want.src
@@ -138,7 +138,7 @@ func TestEmbeddedTokens(t *testing.T) {
 			}
 			nlsemi = want.tok == _IncOp
 
-		case _Rparen, _Rbrack, _Rbrace, _Break, _Continue, _Fallthrough, _Return:
+		case _Rparen, _Rbrack, _Rbrace, _Question, _Break, _Continue, _Fallthrough, _Return:
 			nlsemi = true
 		}
 
@@ -290,6 +290,7 @@ var sampleTokens = [...]struct {
 	{_Comma, ",", 0, 0},
 	{_Semi, ";", 0, 0},
 	{_Colon, ":", 0, 0},
+	{_Question, "?", 0, 0},
 	{_Dot, ".", 0, 0},
 	{_DotDotDot, "...", 0, 0},
 

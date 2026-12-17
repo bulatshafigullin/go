@@ -65,11 +65,11 @@ It prints a summary of the test results in the format:
 followed by detailed output for each failed package.
 
 'Go test' recompiles each package along with any files with names matching
-the file pattern "*_test.go".
+the file patterns "*_test.go" or "*_test.sop".
 These additional files can contain test functions, benchmark functions, fuzz
 tests and example functions. See 'go help testfunc' for more.
 Each listed package causes the execution of a separate test binary.
-Files whose names begin with "_" (including "_test.go") or "." are ignored.
+Files whose names begin with "_" (including "_test.go" and "_test.sop") or "." are ignored.
 
 Test files that declare a package with the suffix "_test" will be compiled as a
 separate package, and then linked and run with the main test binary.
@@ -485,8 +485,9 @@ var HelpTestfunc = &base.Command{
 	UsageLine: "testfunc",
 	Short:     "testing functions",
 	Long: `
-The 'go test' command expects to find test, benchmark, and example functions
-in the "*_test.go" files corresponding to the package under test.
+The 'go test' command expects to find test, benchmark, fuzz target, and
+example functions in the "*_test.go" or "*_test.sop" files corresponding
+to the package under test.
 
 A test function is one named TestXxx (where Xxx does not start with a
 lower case letter) and should have the signature,

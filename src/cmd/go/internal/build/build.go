@@ -6,6 +6,7 @@ package build
 
 import (
 	"bytes"
+	"cmd/go/internal/sopposrc"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -900,14 +901,14 @@ Found:
 		ext := nameExt(name)
 
 		info, err := ctxt.matchFile(p.Dir, name, allTags, &p.BinaryOnly, fset)
-		if err != nil && strings.HasSuffix(name, ".go") {
+		if err != nil && sopposrc.IsSource(name) {
 			badGoFile(name, err)
 			continue
 		}
 		if info == nil {
 			if strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") {
 				// not due to build constraints - don't report
-			} else if ext == ".go" {
+			} else if sopposrc.IsSource(name) {
 				p.IgnoredGoFiles = append(p.IgnoredGoFiles, name)
 			} else if fileListForExt(p, ext) != nil {
 				p.IgnoredOtherFiles = append(p.IgnoredOtherFiles, name)
@@ -917,7 +918,7 @@ Found:
 
 		// Going to save the file. For non-Go files, can stop here.
 		switch ext {
-		case ".go":
+		case ".go", ".sop":
 			// keep going
 		case ".S", ".sx":
 			// special case for cgo, handled at end
@@ -947,7 +948,7 @@ Found:
 			}
 		}
 
-		isTest := strings.HasSuffix(name, "_test.go")
+		isTest := sopposrc.IsTest(name)
 		isXTest := false
 		if isTest && strings.HasSuffix(pkg, "_test") && p.Name != pkg {
 			isXTest = true
@@ -1324,7 +1325,7 @@ func (ctxt *Context) importGo(p *Package, path, srcDir string, mode ImportMode) 
 func hasGoFiles(ctxt *Context, dir string) bool {
 	ents, _ := ctxt.readDir(dir)
 	for _, ent := range ents {
-		if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".go") {
+		if !ent.IsDir() && sopposrc.IsSource(ent.Name()) {
 			return true
 		}
 	}
@@ -1498,7 +1499,7 @@ func (ctxt *Context) matchFile(dir, name string, allTags map[string]bool, binary
 	}
 	ext := name[i:]
 
-	if ext != ".go" && fileListForExt(&dummyPkg, ext) == nil {
+	if !sopposrc.IsSource(name) && fileListForExt(&dummyPkg, ext) == nil {
 		// skip
 		return nil, nil
 	}
@@ -1518,9 +1519,9 @@ func (ctxt *Context) matchFile(dir, name string, allTags map[string]bool, binary
 		return nil, err
 	}
 
-	if strings.HasSuffix(name, ".go") {
+	if sopposrc.IsSource(name) {
 		err = readGoInfo(f, info)
-		if strings.HasSuffix(name, "_test.go") {
+		if sopposrc.IsTest(name) {
 			binaryOnly = nil // ignore //go:binary-only-package comments in _test.go files
 		}
 	} else {

@@ -1722,6 +1722,15 @@ func (w *writer) selectStmt(stmt *syntax.SelectStmt) {
 }
 
 func (w *writer) switchStmt(stmt *syntax.SwitchStmt) {
+	implicitDefault := stmt.Match
+	if implicitDefault {
+		for _, clause := range stmt.Body {
+			if clause.Cases == nil {
+				implicitDefault = false
+				break
+			}
+		}
+	}
 	w.Sync(pkgbits.SyncSwitchStmt)
 
 	w.openScope(stmt.Pos())
@@ -1835,6 +1844,11 @@ func (w *writer) switchStmt(stmt *syntax.SwitchStmt) {
 		w.pos(clause)
 
 		cases := syntax.UnpackListExpr(clause.Cases)
+		if implicitDefault && i == len(stmt.Body)-1 {
+			// All remaining values must match this arm, and evaluating its
+			// unit-variant patterns has no side effects.
+			cases = nil
+		}
 		if iface != nil {
 			w.Len(len(cases))
 			for _, cas := range cases {
@@ -1989,6 +2003,10 @@ func (w *writer) expr(expr syntax.Expr) {
 		w.funcLit(expr)
 
 	case *syntax.SelectorExpr:
+		if expr.EnumVariant != 0 {
+			w.unitVariant(expr)
+			return
+		}
 		sel, ok := w.p.info.Selections[expr]
 		assert(ok)
 
@@ -2238,7 +2256,11 @@ func (w *writer) expr(expr syntax.Expr) {
 			return paramTypes.At(i).Type()
 		}
 
-		w.multiExpr(expr, paramType, expr.ArgList)
+		args := expr.ArgList
+		if expr.OrderedArgs != nil {
+			args = expr.OrderedArgs
+		}
+		w.multiExpr(expr, paramType, args)
 		w.Bool(expr.HasDots)
 		if rtype != nil {
 			w.rtype(rtype)
@@ -2487,6 +2509,25 @@ func (w *writer) convertExpr(dst types2.Type, expr syntax.Expr, implicit bool) {
 	w.Bool(isTypeParam(dst))
 	w.Bool(identical)
 	w.expr(expr)
+}
+
+// unitVariant writes a composite literal for the hidden enum discriminator.
+func (w *writer) unitVariant(expr *syntax.SelectorExpr) {
+	tag := &syntax.BasicLit{Kind: syntax.IntLit}
+	tag.SetPos(expr.Sel.Pos())
+	tagTV := syntax.TypeAndValue{
+		Type:  types2.Typ[types2.Uint32],
+		Value: constant.MakeUint64(uint64(expr.EnumVariant - 1)),
+	}
+	tagTV.SetIsValue()
+	tag.SetTypeInfo(tagTV)
+	lit := &syntax.CompositeLit{ElemList: []syntax.Expr{tag}}
+	lit.SetPos(expr.Pos())
+	litTV := syntax.TypeAndValue{Type: w.p.typeOf(expr)}
+	litTV.SetIsValue()
+	lit.SetTypeInfo(litTV)
+	w.Code(exprCompLit)
+	w.compLit(lit)
 }
 
 func (w *writer) compLit(lit *syntax.CompositeLit) {

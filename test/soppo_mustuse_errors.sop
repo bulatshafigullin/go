@@ -1,0 +1,29 @@
+// errorcheck
+
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package p
+
+[MustUse]
+func value() int { return 1 }
+
+[MustUse]
+func identity[T any](v T) T { return v }
+
+type Widget struct{}
+
+[MustUse]
+func (Widget) Weight() int { return 10 }
+
+func f() {
+	value() // ERROR "unused result of .*MustUse.* function value"
+	go value() // ERROR "unused result of .*MustUse.* function value"
+	identity(1) // ERROR "unused result of .*MustUse.* function identity"
+	Widget{}.Weight() // ERROR "unused result of .*MustUse.* function Weight"
+	_ = value() // explicit discard is permitted
+	_ = Widget{}.Weight()
+	v := identity(3)
+	_ = v
+}

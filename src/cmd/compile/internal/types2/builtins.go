@@ -756,10 +756,9 @@ func (check *Checker) _Panic(z *operand, call *syntax.CallExpr) {
 		return
 	}
 
-	// record panic call if inside a function with result parameters
-	// (for use in Checker.isTerminating)
-	if check.sig != nil && check.sig.results.Len() > 0 {
-		// function has result parameters
+	// Record panic calls for functions that require termination checks,
+	// and for guard failure blocks even in functions with no results.
+	if check.inGuardElse || check.sig != nil && check.sig.results.Len() > 0 {
 		p := check.isPanic
 		if p == nil {
 			// allocate lazily

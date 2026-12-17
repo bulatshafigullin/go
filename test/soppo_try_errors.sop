@@ -1,0 +1,59 @@
+// errorcheck
+
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package p
+
+func one() error               { return nil }
+func two() (int, error)         { return 1, nil }
+func three() (int, int, error)  { return 1, 2, nil }
+func bad() (int, string)        { return 0, "" }
+
+func noErrorResult() {
+	one() ? // ERROR "requires the enclosing function to return error as its last result"
+}
+
+func wrongResultOrder() (error, bool) {
+	one() ? // ERROR "requires the enclosing function to return error as its last result"
+	return nil, false
+}
+
+func notACall(err error) error {
+	err ? // ERROR "must follow a function or method call"
+	return nil
+}
+
+func badOperands() error {
+	bad() ? // ERROR "must return error as its last result"
+	_ = one() ? // ERROR "must return at least one result before error"
+	_ = three() ? // ERROR "assignment mismatch: 1 variable .* yields 2 values"
+	_ = bad() ? // ERROR "must return error as its last result"
+	error(nil) ? // ERROR "must return error as its last result"
+	a, b := two() ? // ERROR "assignment mismatch: 2 variables .* yields 1 value"
+	_, _ = a, b
+	return nil
+}
+
+func named(first, second int) {}
+
+func badNamed() {
+	named(first: 1, typo: 2)   // ERROR "unknown parameter name typo"
+	named(first: 1, first: 2)  // ERROR "argument first provided multiple times"
+	named(first: 1)            // ERROR "missing required argument second"
+	named(first: 1, 2)         // ERROR "positional argument after named argument"
+	_ = len(value: "test")    // ERROR "named arguments are not allowed"
+	_ = int(value: 1)         // ERROR "named arguments are not allowed"
+}
+
+func missingReturn() int {
+	for {
+		one() ? { break }
+	}
+} // ERROR "missing return"
+
+func errorNameScope() {
+	one() ? caught { _ = caught }
+	_ = caught // ERROR "undefined: caught"
+}

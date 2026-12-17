@@ -14,6 +14,7 @@ import (
 
 	"cmd/go/internal/build"
 	"cmd/go/internal/fsys"
+	"cmd/go/internal/sopposrc"
 )
 
 func ScanDir(path string, tags map[string]bool) ([]string, []string, error) {
@@ -35,7 +36,7 @@ func ScanDir(path string, tags map[string]bool) ([]string, []string, error) {
 			dir = fs.FileInfoToDirEntry(info)
 		}
 
-		if dir.Type().IsRegular() && !strings.HasPrefix(name, "_") && !strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".go") && MatchFile(name, tags) {
+		if dir.Type().IsRegular() && !strings.HasPrefix(name, "_") && !strings.HasPrefix(name, ".") && sopposrc.IsSource(name) && MatchFile(name, tags) {
 			files = append(files, filepath.Join(path, name))
 		}
 	}
@@ -84,7 +85,7 @@ func scanFiles(files []string, tags map[string]bool, explicitFiles bool) ([]stri
 			}
 		}
 		if hasC && !tags["cgo"] && !tags["*"] {
-			if !tags["cgobindings"] || strings.HasSuffix(name, "_test.go") {
+			if !tags["cgobindings"] || sopposrc.IsTest(name) {
 				continue
 			}
 			if full, err := fsys.ReadFile(name); err == nil && build.HasCgoBindingPragma(full) {
@@ -106,7 +107,7 @@ func scanFiles(files []string, tags map[string]bool, explicitFiles bool) ([]stri
 
 		numFiles++
 		m := imports
-		if strings.HasSuffix(name, "_test.go") {
+		if sopposrc.IsTest(name) {
 			m = testImports
 		}
 		for _, p := range list {

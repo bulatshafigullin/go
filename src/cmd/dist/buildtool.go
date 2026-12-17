@@ -73,6 +73,7 @@ var bootstrapDirs = []string{
 	"cmd/go/internal/mvs",
 	"cmd/go/internal/run",
 	"cmd/go/internal/search",
+	"cmd/go/internal/sopposrc",
 	"cmd/go/internal/str",
 	"cmd/go/internal/telemetrycmd",
 	"cmd/go/internal/telemetrystats",

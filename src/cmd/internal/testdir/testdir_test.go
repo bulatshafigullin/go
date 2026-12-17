@@ -181,11 +181,16 @@ func goFiles(t *testing.T, dir string) []string {
 	names := []string{}
 	for _, file := range files {
 		name := file.Name()
-		if !strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".go") {
+		if !strings.HasPrefix(name, ".") && isSourceFile(name) {
 			names = append(names, name)
 		}
 	}
 	return names
+}
+
+func isSourceFile(name string) bool {
+	ext := filepath.Ext(name)
+	return ext == ".go" || ext == ".sop"
 }
 
 type runCmd func(...string) ([]byte, error)
@@ -249,8 +254,8 @@ func linkFile(runcmd runCmd, outfile, infile string, importcfg string, ldflags [
 	if importcfg == "" {
 		importcfg = stdlibImportcfgFile()
 	}
-	if strings.HasSuffix(infile, ".go") {
-		infile = infile[:len(infile)-3] + ".o"
+	if isSourceFile(infile) {
+		infile = strings.TrimSuffix(infile, filepath.Ext(infile)) + ".o"
 	}
 	cmd := []string{goTool, "tool", "link", "-s", "-w", "-buildid=test", "-o", outfile, "-importcfg=" + importcfg}
 	if *linkshared {
@@ -309,7 +314,7 @@ func (t test) goFileName() string {
 }
 
 func (t test) goDirName() string {
-	return filepath.Join(t.dir, strings.ReplaceAll(t.goFile, ".go", ".dir"))
+	return filepath.Join(t.dir, strings.TrimSuffix(t.goFile, filepath.Ext(t.goFile))+".dir")
 }
 
 // goDirFiles returns .go files in dir.
@@ -319,7 +324,7 @@ func goDirFiles(dir string) (filter []fs.DirEntry, _ error) {
 		return nil, err
 	}
 	for _, goFile := range files {
-		if filepath.Ext(goFile.Name()) == ".go" {
+		if isSourceFile(goFile.Name()) {
 			filter = append(filter, goFile)
 		}
 	}
@@ -987,7 +992,7 @@ func (t test) run() error {
 		var asms []string
 		for _, file := range files {
 			switch filepath.Ext(file.Name()) {
-			case ".go":
+			case ".go", ".sop":
 				gos = append(gos, filepath.Join(longdir, file.Name()))
 			case ".s":
 				asms = append(asms, filepath.Join(longdir, file.Name()))
@@ -1190,7 +1195,7 @@ var findExecCmd = sync.OnceValue(func() (execCmd []string) {
 func (t test) checkExpectedOutput(gotBytes []byte) error {
 	got := string(gotBytes)
 	filename := filepath.Join(t.dir, t.goFile)
-	filename = filename[:len(filename)-len(".go")]
+	filename = strings.TrimSuffix(filename, filepath.Ext(filename))
 	filename += ".out"
 	b, err := os.ReadFile(filepath.Join(t.gorootTestDir, filename))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1351,7 +1356,7 @@ func (test) updateErrors(out, file string) {
 	// Parse new errors.
 	errors := make(map[int]map[string]bool)
 	tmpRe := regexp.MustCompile(`autotmp_\d+`)
-	fileRe := regexp.MustCompile(`(\.go):\d+:`)
+	fileRe := regexp.MustCompile(`(\.(?:go|sop)):\d+:`)
 	for _, errStr := range splitOutput(out, false) {
 		m := fileRe.FindStringSubmatchIndex(errStr)
 		if len(m) != 4 {

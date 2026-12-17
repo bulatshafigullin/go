@@ -85,6 +85,7 @@ func (w walker) node(n Node) {
 		}
 
 	case *TypeDecl:
+		w.exprList(n.Attrs)
 		w.node(n.Name)
 		w.fieldList(n.TParamList)
 		w.node(n.Type)
@@ -99,6 +100,7 @@ func (w walker) node(n Node) {
 		}
 
 	case *FuncDecl:
+		w.exprList(n.Attrs)
 		if n.Recv != nil {
 			w.node(n.Recv)
 		}
@@ -165,7 +167,21 @@ func (w walker) node(n Node) {
 
 	case *CallExpr:
 		w.node(n.Fun)
-		w.exprList(n.ArgList)
+		for i, arg := range n.ArgList {
+			if n.ArgNames != nil && n.ArgNames[i] != nil {
+				w.node(n.ArgNames[i])
+			}
+			w.node(arg)
+		}
+
+	case *TryExpr:
+		w.node(n.X)
+		if n.ErrName != nil {
+			w.node(n.ErrName)
+		}
+		if n.Handler != nil {
+			w.node(n.Handler)
+		}
 
 	case *ListExpr:
 		w.exprList(n.ElemList)
@@ -183,6 +199,14 @@ func (w walker) node(n Node) {
 	case *DotsType:
 		w.node(n.Elem)
 
+	case *EnumType:
+		for i, variant := range n.Variants {
+			if n.VariantAttrs != nil {
+				w.exprList(n.VariantAttrs[i])
+			}
+			w.node(variant)
+		}
+
 	case *StructType:
 		w.fieldList(n.FieldList)
 		for _, t := range n.TagList {
@@ -192,6 +216,7 @@ func (w walker) node(n Node) {
 		}
 
 	case *Field:
+		w.exprList(n.Attrs)
 		if n.Name != nil {
 			w.node(n.Name)
 		}
@@ -236,6 +261,10 @@ func (w walker) node(n Node) {
 		if n.Rhs != nil {
 			w.node(n.Rhs)
 		}
+
+	case *GuardStmt:
+		w.node(n.Bind)
+		w.node(n.Else)
 
 	case *BranchStmt:
 		if n.Label != nil {

@@ -1179,6 +1179,11 @@ func (check *Checker) exprInternal(T *target, x *operand, e syntax.Expr) exprKin
 	case *syntax.CallExpr:
 		return check.callExpr(x, e)
 
+	case *syntax.TryExpr:
+		if !check.tryExpr(x, e, false) {
+			goto Error
+		}
+
 	case *syntax.ListExpr:
 		// catch-all for unexpected expression lists
 		check.error(e, InvalidSyntaxTree, "unexpected list of expressions")

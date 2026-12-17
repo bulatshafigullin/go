@@ -184,6 +184,9 @@ func (check *Checker) suspendedCall(keyword string, call syntax.Expr) {
 		msg = "discards result of"
 		code = UnusedResults
 	case statement:
+		if x.isValid() {
+			check.checkMustUseCall(call)
+		}
 		return
 	default:
 		panic("unreachable")
@@ -441,6 +444,12 @@ func (check *Checker) stmt(ctxt stmtContext, s syntax.Stmt) {
 		check.stmt(ctxt, s.Stmt)
 
 	case *syntax.ExprStmt:
+		if e, ok := s.X.(*syntax.TryExpr); ok {
+			var x operand
+			check.tryExpr(&x, e, true)
+			check.tryHandler(inner, e)
+			return
+		}
 		// spec: "With the exception of specific built-in functions,
 		// function and method calls and receive operations can appear
 		// in statement context. Such statements may be parenthesized."
@@ -451,6 +460,9 @@ func (check *Checker) stmt(ctxt stmtContext, s syntax.Stmt) {
 		switch x.mode() {
 		default:
 			if kind == statement {
+				if x.isValid() {
+					check.checkMustUseCall(s.X)
+				}
 				return
 			}
 			msg = "is not used"
@@ -500,11 +512,15 @@ func (check *Checker) stmt(ctxt stmtContext, s syntax.Stmt) {
 		lhs := syntax.UnpackListExpr(s.Lhs)
 		rhs := syntax.UnpackListExpr(s.Rhs)
 		switch s.Op {
-		case 0:
-			check.assignVars(lhs, rhs)
-			return
-		case syntax.Def:
-			check.shortVarDecl(s.Pos(), lhs, rhs)
+		case 0, syntax.Def:
+			if s.Op == 0 {
+				check.assignVars(lhs, rhs)
+			} else {
+				check.shortVarDecl(s.Pos(), lhs, rhs, nil, 0)
+			}
+			if t := syntax.TryFromStmt(s); t != nil {
+				check.tryHandler(inner, t)
+			}
 			return
 		}
 
@@ -519,6 +535,10 @@ func (check *Checker) stmt(ctxt stmtContext, s syntax.Stmt) {
 		var x operand
 		check.binary(&x, nil, lhs[0], rhs[0], s.Op)
 		check.assignVar(lhs[0], nil, &x, "assignment")
+
+	case *syntax.GuardStmt:
+		bind := s.Bind
+		check.shortVarDecl(bind.Pos(), syntax.UnpackListExpr(bind.Lhs), []syntax.Expr{bind.Rhs}, s, inner)
 
 	case *syntax.CallStmt:
 		kind := "go"
@@ -625,7 +645,9 @@ func (check *Checker) stmt(ctxt stmtContext, s syntax.Stmt) {
 
 		check.simpleStmt(s.Init)
 
-		if g, _ := s.Tag.(*syntax.TypeSwitchGuard); g != nil {
+		if s.Match {
+			check.matchStmt(inner, s)
+		} else if g, _ := s.Tag.(*syntax.TypeSwitchGuard); g != nil {
 			check.typeSwitchStmt(inner|inTypeSwitch, s, g)
 		} else {
 			check.switchStmt(inner, s)

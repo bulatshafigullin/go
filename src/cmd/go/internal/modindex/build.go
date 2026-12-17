@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"cmd/go/internal/build"
 	"cmd/go/internal/fsys"
+	"cmd/go/internal/sopposrc"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -243,7 +244,7 @@ func getFileInfo(dir, name string, fset *token.FileSet) (*fileInfo, error) {
 	}
 	ext := name[i:]
 
-	if ext != ".go" && fileListForExt(&dummyPkg, ext) == nil {
+	if !sopposrc.IsSource(name) && fileListForExt(&dummyPkg, ext) == nil {
 		// skip
 		return nil, errNonSource
 	}
@@ -262,9 +263,9 @@ func getFileInfo(dir, name string, fset *token.FileSet) (*fileInfo, error) {
 	// TODO(matloob) should we decide whether to ignore binary only here or earlier
 	// when we create the index file?
 	var ignoreBinaryOnly bool
-	if strings.HasSuffix(name, ".go") {
+	if sopposrc.IsSource(name) {
 		err = readGoInfo(f, info)
-		if strings.HasSuffix(name, "_test.go") {
+		if sopposrc.IsTest(name) {
 			ignoreBinaryOnly = true // ignore //go:binary-only-package comments in _test.go files
 		}
 	} else {

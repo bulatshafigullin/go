@@ -38,11 +38,13 @@ func (*node) aNode()           {}
 
 // package PkgName; DeclList[0], DeclList[1], ...
 type File struct {
-	Pragma    Pragma
-	PkgName   *Name
-	DeclList  []Decl
-	EOF       Pos
-	GoVersion string
+	Pragma             Pragma
+	PkgName            *Name
+	DeclList           []Decl
+	EOF                Pos
+	GoVersion          string
+	NeedsSoppoLowering bool // contains postfix ? or guard
+	HasAttributes      bool
 	node
 }
 
@@ -83,6 +85,7 @@ type (
 
 	// Name Type
 	TypeDecl struct {
+		Attrs      []Expr // Soppo attributes
 		Group      *Group // nil means not part of a group
 		Pragma     Pragma
 		Name       *Name
@@ -109,6 +112,8 @@ type (
 	// func Receiver Name Type { Body }
 	// func Receiver Name Type
 	FuncDecl struct {
+		Attrs      []Expr // Soppo attributes
+		MustUse    bool   // compiler-handled attribute, set before type checking
 		Pragma     Pragma
 		Recv       *Field // nil means regular function
 		Name       *Name
@@ -207,8 +212,9 @@ type (
 
 	// X.Sel
 	SelectorExpr struct {
-		X   Expr
-		Sel *Name
+		X           Expr
+		Sel         *Name
+		EnumVariant int // one-based enum variant index, or zero for an ordinary selector
 		expr
 	}
 
@@ -255,9 +261,19 @@ type (
 
 	// Fun(ArgList[0], ArgList[1], ...)
 	CallExpr struct {
-		Fun     Expr
-		ArgList []Expr // nil means no arguments
-		HasDots bool   // last argument is followed by ...
+		Fun         Expr
+		ArgList     []Expr  // nil means no arguments
+		ArgNames    []*Name // nil if all positional; otherwise parallel to ArgList
+		OrderedArgs []Expr  // argument expressions in parameter order, set by the checker for named calls
+		HasDots     bool    // last argument is followed by ...
+		expr
+	}
+
+	// X ? [ ErrName ] [ Handler ], as a statement or assignment right-hand side.
+	TryExpr struct {
+		X       Expr
+		ErrName *Name      // optional binding scoped to Handler
+		Handler *BlockStmt // optional handler in place of automatic propagation
 		expr
 	}
 
@@ -287,6 +303,14 @@ type (
 		expr
 	}
 
+	// enum { Variants[0]; Variants[1]; ... }
+	EnumType struct {
+		Variants     []*Name
+		VariantAttrs [][]Expr // nil, or parallel to Variants
+		Rbrace       Pos
+		expr
+	}
+
 	// struct { FieldList[0] TagList[0]; FieldList[1] TagList[1]; ... }
 	StructType struct {
 		FieldList []*Field
@@ -297,8 +321,9 @@ type (
 	// Name Type
 	//      Type
 	Field struct {
-		Name *Name // nil means anonymous field/parameter (structs/parameters), or embedded element (interfaces)
-		Type Expr  // field names declared in a list share the same Type (identical pointers)
+		Attrs []Expr // Soppo attributes on struct fields
+		Name  *Name  // nil means anonymous field/parameter (structs/parameters), or embedded element (interfaces)
+		Type  Expr   // field names declared in a list share the same Type (identical pointers)
 		node
 	}
 
@@ -396,6 +421,13 @@ type (
 		simpleStmt
 	}
 
+	// guard Bind else Else
+	GuardStmt struct {
+		Bind *AssignStmt // short declaration, binding only the success results
+		Else *BlockStmt
+		stmt
+	}
+
 	BranchStmt struct {
 		Tok   token // Break, Continue, Fallthrough, or Goto
 		Label *Name
@@ -437,6 +469,7 @@ type (
 	}
 
 	SwitchStmt struct {
+		Match  bool // match rather than switch
 		Init   SimpleStmt
 		Tag    Expr // incl. *TypeSwitchGuard
 		Body   []*CaseClause

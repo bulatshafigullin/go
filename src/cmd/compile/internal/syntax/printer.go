@@ -427,11 +427,28 @@ func (p *printer) printRawNode(n Node) {
 
 	case *CallExpr:
 		p.print(n.Fun, _Lparen)
-		p.printExprList(n.ArgList)
+		for i, arg := range n.ArgList {
+			if i > 0 {
+				p.print(_Comma, blank)
+			}
+			if n.ArgNames != nil && n.ArgNames[i] != nil {
+				p.print(n.ArgNames[i], _Colon, blank)
+			}
+			p.print(arg)
+		}
 		if n.HasDots {
 			p.print(_DotDotDot)
 		}
 		p.print(_Rparen)
+
+	case *TryExpr:
+		p.print(n.X, blank, _Question)
+		if n.ErrName != nil {
+			p.print(blank, n.ErrName)
+		}
+		if n.Handler != nil {
+			p.print(blank, n.Handler)
+		}
 
 	case *Operation:
 		if n.Y == nil {
@@ -466,6 +483,19 @@ func (p *printer) printRawNode(n Node) {
 
 	case *DotsType:
 		p.print(_DotDotDot, n.Elem)
+
+	case *EnumType:
+		p.print(_Enum, blank, _Lbrace)
+		for i, variant := range n.Variants {
+			if i > 0 {
+				p.print(_Semi, blank)
+			}
+			if n.VariantAttrs != nil {
+				p.printAttributes(n.VariantAttrs[i])
+			}
+			p.print(variant)
+		}
+		p.print(_Rbrace)
 
 	case *StructType:
 		p.print(_Struct)
@@ -561,6 +591,9 @@ func (p *printer) printRawNode(n Node) {
 			p.print(blank, n.Results)
 		}
 
+	case *GuardStmt:
+		p.print(_Guard, blank, n.Bind, blank, _Else, blank, n.Else)
+
 	case *BranchStmt:
 		p.print(n.Tok)
 		if n.Label != nil {
@@ -587,7 +620,11 @@ func (p *printer) printRawNode(n Node) {
 		}
 
 	case *SwitchStmt:
-		p.print(_Switch, blank)
+		if n.Match {
+			p.print(_Match, blank)
+		} else {
+			p.print(_Switch, blank)
+		}
 		if n.Init != nil {
 			p.print(n.Init, _Semi, blank)
 		}
@@ -658,6 +695,7 @@ func (p *printer) printRawNode(n Node) {
 		}
 
 	case *TypeDecl:
+		p.printAttributes(n.Attrs)
 		if n.Group == nil {
 			p.print(_Type, blank)
 		}
@@ -684,6 +722,7 @@ func (p *printer) printRawNode(n Node) {
 		}
 
 	case *FuncDecl:
+		p.printAttributes(n.Attrs)
 		p.print(_Func, blank)
 		if r := n.Recv; r != nil {
 			p.print(_Lparen)
@@ -727,7 +766,14 @@ func (p *printer) printRawNode(n Node) {
 	}
 }
 
+func (p *printer) printAttributes(attrs []Expr) {
+	for _, attr := range attrs {
+		p.print(_Lbrack, attr, _Rbrack, blank)
+	}
+}
+
 func (p *printer) printFields(fields []*Field, tags []*BasicLit, i, j int) {
+	p.printAttributes(fields[i].Attrs)
 	if i+1 == j && fields[i].Name == nil {
 		// anonymous field
 		p.printNode(fields[i].Type)

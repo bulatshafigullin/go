@@ -1,0 +1,64 @@
+# Source mode is selected per file, including in packages that mix .go and .sop.
+go build -o app$GOEXE ./cmd
+exists app$GOEXE
+go run ./cmd
+stderr '^result: ok$'
+go run ./cmd/main.sop ./cmd/helper.go
+stderr '^result: ok$'
+go list ./...
+stdout '^example.com/soppo/format$'
+go test -vet=off ./cmd
+! go build ./bad_try.go
+stderr 'invalid character .*003F'
+! go build ./bad_named.go
+stderr 'syntax error:.*:'
+
+-- go.mod --
+module example.com/soppo
+
+go 1.28
+-- cmd/main.sop --
+package main
+
+import "example.com/soppo/format"
+
+func main() {
+	println(run())
+}
+
+func run() string {
+	result := format.Render(value: suffix(value: "ok"), prefix: "result") ? err {
+		panic(err)
+	}
+	return result
+}
+-- cmd/helper.go --
+package main
+
+func suffix(value string) string { return value }
+-- cmd/main_test.go --
+package main
+
+import "testing"
+
+func TestRun(t *testing.T) {
+	if got := run(); got != "result: ok" {
+		t.Fatalf("got %q", got)
+	}
+}
+-- format/render.sop --
+package format
+
+func Render(prefix, value string) (string, error) {
+	return prefix + ": " + value, nil
+}
+-- bad_try.go --
+package main
+
+func main() { f() ? }
+func f() error { return nil }
+-- bad_named.go --
+package main
+
+func main() { f(x: 1) }
+func f(x int) {}

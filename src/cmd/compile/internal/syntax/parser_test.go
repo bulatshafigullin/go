@@ -30,6 +30,87 @@ func TestParse(t *testing.T) {
 	ParseFile(*src_, func(err error) { t.Error(err) }, nil, 0)
 }
 
+func TestTryExpr(t *testing.T) {
+	const src = "package p\nfunc f() error { g() ?\n x := h() ?\n return nil }"
+	if _, err := Parse(NewFileBase("try.go"), strings.NewReader(src), nil, nil, 0); err == nil {
+		t.Fatal("Go source accepted postfix ?")
+	}
+	f, err := Parse(NewFileBase("try.sop"), strings.NewReader(src), nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.NeedsSoppoLowering {
+		t.Fatal("missing NeedsSoppoLowering on file")
+	}
+	var got []string
+	Inspect(f, func(n Node) bool {
+		if n, ok := n.(*TryExpr); ok {
+			got = append(got, String(n))
+			if start, end := StartPos(n), EndPos(n); start.Col()+4 != n.Pos().Col() || end.Col() != n.Pos().Col()+1 {
+				t.Errorf("unexpected span %v to %v for ? at %v", start, end, n.Pos())
+			}
+		}
+		return true
+	})
+	if want := "g() ?, h() ?"; strings.Join(got, ", ") != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	verifyPrint(t, "try.sop", f)
+}
+
+func TestAttributes(t *testing.T) {
+	const src = `package p
+[Tag{Text: "type"}]
+type T struct { [Tag] A, B string }
+type E enum { [Tag] A; B }
+[MustUse] [Tag] func f() int { return 1 }
+`
+	f, err := Parse(NewFileBase("attr.sop"), strings.NewReader(src), nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.HasAttributes || len(f.DeclList[2].(*FuncDecl).Attrs) != 2 {
+		t.Fatal("missing attributes")
+	}
+	if _, err := Parse(NewFileBase("attr.go"), strings.NewReader(src), nil, nil, 0); err == nil {
+		t.Fatal("Go source accepted attributes")
+	}
+	verifyPrint(t, "attr.sop", f)
+}
+
+func TestGuard(t *testing.T) {
+	const src = "package p\nfunc f() { guard x, y := pair() else { return }; use(x, y) }"
+	if _, err := Parse(NewFileBase("guard.go"), strings.NewReader(src), nil, nil, 0); err == nil {
+		t.Fatal("Go source accepted guard")
+	}
+	f, err := Parse(NewFileBase("guard.sop"), strings.NewReader(src), nil, nil, CheckBranches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt, ok := f.DeclList[0].(*FuncDecl).Body.List[0].(*GuardStmt)
+	if !ok || !f.NeedsSoppoLowering || len(UnpackListExpr(stmt.Bind.Lhs)) != 2 {
+		t.Fatal("missing guard declaration")
+	}
+	verifyPrint(t, "guard.sop", f)
+}
+
+func TestUnitEnumMatch(t *testing.T) {
+	const src = "package p\ntype Color enum { Red; Blue }\nfunc f(c Color) { match c { case Color.Red: case Color.Blue: } }"
+	f, err := Parse(NewFileBase("color.sop"), strings.NewReader(src), nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typ := f.DeclList[0].(*TypeDecl).Type.(*EnumType)
+	if len(typ.Variants) != 2 || typ.Variants[0].Value != "Red" {
+		t.Fatalf("unexpected enum: %s", String(typ))
+	}
+	stmt := f.DeclList[1].(*FuncDecl).Body.List[0].(*SwitchStmt)
+	if !stmt.Match || len(stmt.Body) != 2 {
+		t.Fatalf("unexpected match: %s", String(stmt))
+	}
+	verifyPrint(t, "color.sop", f)
+}
+
 func TestVerify(t *testing.T) {
 	ast, err := ParseFile(*src_, func(err error) { t.Error(err) }, nil, 0)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 // Mode describes the parser mode.
@@ -16,6 +17,7 @@ type Mode uint
 // Modes supported by the parser.
 const (
 	CheckBranches Mode = 1 << iota // check correct use of labels, break, continue, and goto statements
+	soppo                          // enabled by the actual input filename, not by //line directives
 )
 
 // Error describes a syntax error. Error implements the error interface.
@@ -74,10 +76,26 @@ func Parse(base *PosBase, src io.Reader, errh ErrorHandler, pragh PragmaHandler,
 		}
 	}()
 
+	if base != nil && strings.HasSuffix(base.Filename(), ".sop") {
+		mode |= soppo
+	}
 	var p parser
 	p.init(base, src, errh, pragh, mode)
 	p.next()
 	return p.fileOrNil(), p.first
+}
+
+// TryFromStmt returns the ? expression in an ordinary simple statement, or nil.
+func TryFromStmt(s Stmt) *TryExpr {
+	var x Expr
+	switch s := s.(type) {
+	case *AssignStmt:
+		x = s.Rhs
+	case *ExprStmt:
+		x = s.X
+	}
+	t, _ := x.(*TryExpr)
+	return t
 }
 
 // ParseFile behaves like Parse but it reads the source from the named file.

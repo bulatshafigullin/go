@@ -355,8 +355,12 @@ func (check *Checker) assignError(rhs []syntax.Expr, l, r int) {
 	rhs0 := rhs[0]
 
 	if len(rhs) == 1 {
-		if call, _ := syntax.Unparen(rhs0).(*syntax.CallExpr); call != nil {
-			check.errorf(rhs0, WrongAssignCount, "assignment mismatch: %s but %s returns %s", vars, call.Fun, vals)
+		switch e := syntax.Unparen(rhs0).(type) {
+		case *syntax.CallExpr:
+			check.errorf(rhs0, WrongAssignCount, "assignment mismatch: %s but %s returns %s", vars, e.Fun, vals)
+			return
+		case *syntax.TryExpr:
+			check.errorf(rhs0, WrongAssignCount, "assignment mismatch: %s but %s yields %s", vars, syntax.String(e), vals)
 			return
 		}
 	}
@@ -379,6 +383,18 @@ func (check *Checker) returnError(at poser, lhs []*Var, rhs []*operand) {
 	err.report()
 }
 
+// unpackCallRHS reports whether the assignment should unpack call results
+// before checking arity, even if there is just one variable and one expression.
+func unpackCallRHS(rhs []syntax.Expr) bool {
+	if len(rhs) == 1 {
+		switch syntax.Unparen(rhs[0]).(type) {
+		case *syntax.CallExpr, *syntax.TryExpr:
+			return true
+		}
+	}
+	return false
+}
+
 // initVars type-checks assignments of initialization expressions orig_rhs
 // to variables lhs.
 // If returnStmt is non-nil, initVars type-checks the implicit assignment
@@ -393,16 +409,9 @@ func (check *Checker) initVars(lhs []*Var, orig_rhs []syntax.Expr, returnStmt sy
 		context = "multiple assignment"
 	}
 
-	// If l == 1 and the rhs is a single call, for a better
-	// error message don't handle it as n:n mapping below.
-	isCall := false
-	if r == 1 {
-		_, isCall = syntax.Unparen(orig_rhs[0]).(*syntax.CallExpr)
-	}
-
-	// If we have a n:n mapping from lhs variable to rhs expression,
-	// each value can be assigned to its corresponding variable.
-	if l == r && !isCall {
+	// If we have an n:n mapping, each value can be assigned to its
+	// corresponding variable. Handle calls separately for better diagnostics.
+	if l == r && !unpackCallRHS(orig_rhs) {
 		var x operand
 		for i, lhs := range lhs {
 			desc := lhs.name
@@ -477,16 +486,9 @@ func (check *Checker) assignVars(lhs, orig_rhs []syntax.Expr) {
 		context = "multiple assignment"
 	}
 
-	// If l == 1 and the rhs is a single call, for a better
-	// error message don't handle it as n:n mapping below.
-	isCall := false
-	if r == 1 {
-		_, isCall = syntax.Unparen(orig_rhs[0]).(*syntax.CallExpr)
-	}
-
-	// If we have a n:n mapping from lhs variable to rhs expression,
-	// each value can be assigned to its corresponding variable.
-	if l == r && !isCall {
+	// If we have an n:n mapping, each value can be assigned to its
+	// corresponding variable. Handle calls separately for better diagnostics.
+	if l == r && !unpackCallRHS(orig_rhs) {
 		for i, lhs := range lhs {
 			check.assignVar(lhs, orig_rhs[i], nil, context)
 		}
@@ -528,7 +530,7 @@ func (check *Checker) assignVars(lhs, orig_rhs []syntax.Expr) {
 	// orig_rhs[0] was already evaluated
 }
 
-func (check *Checker) shortVarDecl(pos poser, lhs, rhs []syntax.Expr) {
+func (check *Checker) shortVarDecl(pos poser, lhs, rhs []syntax.Expr, guard *syntax.GuardStmt, ctxt stmtContext) {
 	top := len(check.delayed)
 	scope := check.scope
 
@@ -589,10 +591,25 @@ func (check *Checker) shortVarDecl(pos poser, lhs, rhs []syntax.Expr) {
 		}
 	}
 
-	check.initVars(lhsVars, rhs, nil)
+	if guard == nil {
+		check.initVars(lhsVars, rhs, nil)
+	} else {
+		check.initGuardVars(lhsVars, guard.Bind.Rhs)
+	}
 
 	// process function literals in rhs expressions before scope changes
 	check.processDelayed(top)
+
+	if guard != nil {
+		// Check the failure block before the success bindings enter scope.
+		inGuardElse := check.inGuardElse
+		check.inGuardElse = true
+		check.stmt(ctxt, guard.Else)
+		check.inGuardElse = inGuardElse
+		if !check.terminates(guard.Else, "", true) {
+			check.error(guard.Else.Rbrace, MissingReturn, "guard else block must exit without falling through")
+		}
+	}
 
 	if len(newVars) == 0 && !hasErr {
 		check.softErrorf(pos, NoNewVar, "no new variables on left side of :=")
@@ -605,6 +622,12 @@ func (check *Checker) shortVarDecl(pos poser, lhs, rhs []syntax.Expr) {
 	// for short variable declarations) and ends at the end of the innermost
 	// containing block."
 	scopePos := endPos(rhs[len(rhs)-1])
+	if guard != nil {
+		scopePos = endPos(guard.Else)
+	} else if t, ok := rhs[len(rhs)-1].(*syntax.TryExpr); ok && t.Handler != nil {
+		// With a custom handler, the binding is already visible in the handler.
+		scopePos = t.Pos()
+	}
 	for _, obj := range newVars {
 		check.declare(scope, nil, obj, scopePos) // id = nil: recordDef already called
 	}

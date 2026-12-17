@@ -11,6 +11,7 @@
 package fsys
 
 import (
+	"cmd/go/internal/sopposrc"
 	"cmd/go/internal/str"
 	"encoding/json"
 	"errors"
@@ -599,7 +600,7 @@ func IsGoDir(name string) (bool, error) {
 
 	var firstErr error
 	for _, d := range fis {
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") {
+		if d.IsDir() || !sopposrc.IsSource(d.Name()) {
 			continue
 		}
 		if d.Type().IsRegular() {

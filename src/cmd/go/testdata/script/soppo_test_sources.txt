@@ -1,0 +1,127 @@
+# Discover test entry points in both internal and external _test.sop files.
+go test -vet=off -list . .
+stdout '^TestSoppo$'
+stdout '^TestExternal$'
+stdout '^BenchmarkSoppo$'
+stdout '^FuzzSoppo$'
+stdout '^Example$'
+stdout '^Example_empty$'
+! stdout '^Example_noOutput$'
+
+go test -vet=off -v .
+stdout '^--- PASS: TestSoppo'
+stdout '^--- PASS: TestExternal'
+stdout '^--- PASS: FuzzSoppo'
+stdout '^--- PASS: Example '
+stdout '^--- PASS: Example_empty'
+
+go test -vet=off -run '^$' -bench '^BenchmarkSoppo$' -benchtime=1x .
+stdout '^BenchmarkSoppo'
+
+# The test runner still checks signatures and the compiler sees original bodies.
+! go test -vet=off ./badsig
+stderr 'signature_test.sop:5:1: wrong signature for TestWrong'
+! go test -vet=off ./badbody
+stderr 'body_test.sop:6:2: undefined: missing'
+
+-- go.mod --
+module example.com/soptest
+
+go 1.28
+-- source.sop --
+package soptest
+
+func Value(n int) (int, error) { return n, nil }
+-- source_test.sop --
+package soptest
+
+import "testing"
+
+var seed = initValue(n: 7)
+
+func initValue(n int) int { return n }
+
+func TestMain(m *testing.M) {
+	Value(n: 0) ? err { panic(err) }
+	m.Run()
+}
+
+func TestSoppo(t *testing.T) {
+	guard input := (map[string]int{"seed": seed})["seed"] else { return }
+	got := Value(n: input) ? err { t.Fatal(err) }
+	if got != 7 {
+		t.Fatalf("got %d, want 7", got)
+	}
+}
+
+func BenchmarkSoppo(b *testing.B) {
+	for b.Loop() {
+		Value(n: seed) ? err { b.Fatal(err) }
+	}
+}
+
+func FuzzSoppo(f *testing.F) {
+	f.Add(seed)
+	f.Fuzz(func(t *testing.T, n int) {
+		got := Value(n: n) ? err { t.Fatal(err) }
+		if got != n {
+			t.Fatalf("got %d, want %d", got, n)
+		}
+	})
+}
+
+// Methods and unexported-looking names are not test entry points.
+type fixture struct{}
+func (fixture) TestMethod() {}
+func Testhelper() {}
+-- external_test.sop --
+package soptest_test
+
+import (
+	"fmt"
+	"testing"
+
+	"example.com/soptest"
+)
+
+func TestExternal(t *testing.T) {
+	got := soptest.Value(n: 2) ? err { t.Fatal(err) }
+	if got != 2 {
+		t.Fatalf("got %d, want 2", got)
+	}
+}
+
+func Example() {
+	// Comment immediately before a statement, not part of the output.
+	value := soptest.Value(n: 3) ? err { panic(err) }
+	fmt.Printf("%s %d\n", `}`, value)
+	// Output:
+	// } 3
+}
+
+func Example_empty() {
+	soptest.Value(n: 3) ? err { panic(err) }
+	// Output:
+}
+
+func Example_noOutput() {
+	soptest.Value(n: 3) ? err { panic(err) }
+}
+-- badsig/signature_test.sop --
+package badsig
+
+import "testing"
+
+func TestWrong(t *testing.B) {
+	pass(n: 1) ? err { panic(err) }
+}
+
+func pass(n int) error { return nil }
+-- badbody/body_test.sop --
+package badbody
+
+import "testing"
+
+func TestWrong(t *testing.T) {
+	missing(n: 1) ? err { t.Fatal(err) }
+}

@@ -307,6 +307,9 @@ func (check *Checker) typInternal(e0 syntax.Expr, def *TypeName) (T Type) {
 		// dots are handled explicitly where they are valid
 		check.error(e, InvalidSyntaxTree, "invalid use of ...")
 
+	case *syntax.EnumType:
+		return check.enumType(e, def)
+
 	case *syntax.StructType:
 		typ := new(Struct)
 		check.structType(typ, e)

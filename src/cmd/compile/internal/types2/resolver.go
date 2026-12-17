@@ -416,6 +416,12 @@ func (check *Checker) collectObjects() {
 			case *syntax.FuncDecl:
 				name := s.Name.Value
 				obj := NewFunc(s.Name.Pos(), pkg, name, nil) // signature set later
+				if s.MustUse {
+					if check.mustUseFuncs == nil {
+						check.mustUseFuncs = make(map[*Func]bool)
+					}
+					check.mustUseFuncs[obj] = true
+				}
 				var tparam0 *syntax.Field
 				if len(s.TParamList) > 0 {
 					tparam0 = s.TParamList[0]

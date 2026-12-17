@@ -68,6 +68,11 @@ const (
 	_Type        // type
 	_Var         // var
 
+	_Question // ?
+	_Enum     // enum
+	_Match    // match
+	_Guard    // guard
+
 	// empty line comment to exclude it from .String
 	tokenCount //
 )

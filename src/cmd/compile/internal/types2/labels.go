@@ -221,10 +221,17 @@ func (check *Checker) blockBranches(all *Scope, parent *block, lstmt *syntax.Lab
 			obj.(*Label).used = true
 			check.recordUse(s.Label, obj)
 
-		case *syntax.AssignStmt:
-			if s.Op == syntax.Def {
-				recordVarDecl(s.Pos())
+		case *syntax.AssignStmt, *syntax.ExprStmt:
+			if a, ok := s.(*syntax.AssignStmt); ok && a.Op == syntax.Def {
+				recordVarDecl(a.Pos())
 			}
+			if t := syntax.TryFromStmt(s); t != nil && t.Handler != nil {
+				stmtBranches(lstmt, t.Handler)
+			}
+
+		case *syntax.GuardStmt:
+			stmtBranches(lstmt, s.Else)
+			recordVarDecl(s.Bind.Pos())
 
 		case *syntax.BlockStmt:
 			// Unresolved forward jumps inside the nested block

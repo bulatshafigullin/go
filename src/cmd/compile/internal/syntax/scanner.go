@@ -23,8 +23,9 @@ import (
 // by calling the error handler. If no flag is set, comments
 // are ignored.
 const (
-	comments   uint = 1 << iota // call handler for all comments
-	directives                  // call handler for directives only
+	comments    uint = 1 << iota // call handler for all comments
+	directives                   // call handler for directives only
+	soppoTokens                  // recognize additional Soppo tokens
 )
 
 type scanner struct {
@@ -150,6 +151,14 @@ redo:
 	case ';':
 		s.lit = "semicolon"
 		s.tok = _Semi
+
+	case '?':
+		if s.mode&soppoTokens == 0 {
+			s.errorAtf(0, "invalid character %#U", ch)
+			goto redo
+		}
+		s.nlsemi = true
+		s.tok = _Question
 
 	case ')':
 		s.nlsemi = true
@@ -365,6 +374,20 @@ func (s *scanner) ident() {
 	s.nlsemi = true
 	s.tok = _Name
 	s.lit = s.segment()
+
+	if s.mode&soppoTokens != 0 {
+		switch s.lit {
+		case "enum":
+			s.tok, s.nlsemi = _Enum, false
+			return
+		case "match":
+			s.tok, s.nlsemi = _Match, false
+			return
+		case "guard":
+			s.tok, s.nlsemi = _Guard, false
+			return
+		}
+	}
 
 	// possibly a keyword
 	if len(s.lit) >= 2 {

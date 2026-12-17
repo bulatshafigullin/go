@@ -226,7 +226,9 @@ func (ls *labelScope) blockBranches(parent *block, ctxt targets, lstmt *LabeledS
 				case _Fallthrough:
 					msg := "fallthrough statement out of place"
 					if t, _ := ctxt.breaks.(*SwitchStmt); t != nil {
-						if _, ok := t.Tag.(*TypeSwitchGuard); ok {
+						if t.Match {
+							msg = "cannot fallthrough in match"
+						} else if _, ok := t.Tag.(*TypeSwitchGuard); ok {
 							msg = "cannot fallthrough in type switch"
 						} else if ctxt.caseIndex < 0 || stmtIndex+1 < len(stmtList) {
 							// fallthrough nested in a block or not the last statement
@@ -291,10 +293,19 @@ func (ls *labelScope) blockBranches(parent *block, ctxt targets, lstmt *LabeledS
 				panic("invalid BranchStmt")
 			}
 
-		case *AssignStmt:
-			if s.Op == Def {
-				recordVarDecl(s.Pos(), s.Lhs)
+		case *AssignStmt, *ExprStmt:
+			if a, ok := s.(*AssignStmt); ok && a.Op == Def {
+				recordVarDecl(a.Pos(), a.Lhs)
 			}
+			if t := TryFromStmt(s); t != nil && t.Handler != nil {
+				inner := targets{ctxt.breaks, ctxt.continues, -1}
+				innerBlock(inner, t.Handler.Pos(), t.Handler.List)
+			}
+
+		case *GuardStmt:
+			inner := targets{ctxt.breaks, ctxt.continues, -1}
+			innerBlock(inner, s.Else.Pos(), s.Else.List)
+			recordVarDecl(s.Bind.Pos(), s.Bind.Lhs)
 
 		case *BlockStmt:
 			inner := targets{ctxt.breaks, ctxt.continues, -1}

@@ -14,16 +14,23 @@ import (
 // If s is labeled, label is the label name; otherwise s
 // is "".
 func (check *Checker) isTerminating(s syntax.Stmt, label string) bool {
+	return check.terminates(s, label, false)
+}
+
+// A guard's else block can also exit via a break or continue that leaves it.
+// The normal checks for breaks targeting nested switches, selects, and loops
+// still apply.
+func (check *Checker) terminates(s syntax.Stmt, label string, guardElse bool) bool {
 	switch s := s.(type) {
 	default:
 		panic("unreachable")
 
 	case *syntax.DeclStmt, *syntax.EmptyStmt, *syntax.SendStmt,
-		*syntax.AssignStmt, *syntax.CallStmt:
+		*syntax.AssignStmt, *syntax.CallStmt, *syntax.GuardStmt:
 		// no chance
 
 	case *syntax.LabeledStmt:
-		return check.isTerminating(s.Stmt, s.Label.Value)
+		return check.terminates(s.Stmt, s.Label.Value, guardElse)
 
 	case *syntax.ExprStmt:
 		// calling the predeclared (possibly parenthesized) panic() function is terminating
@@ -35,26 +42,29 @@ func (check *Checker) isTerminating(s syntax.Stmt, label string) bool {
 		return true
 
 	case *syntax.BranchStmt:
-		if s.Tok == syntax.Goto || s.Tok == syntax.Fallthrough {
+		switch s.Tok {
+		case syntax.Goto, syntax.Fallthrough:
 			return true
+		case syntax.Break, syntax.Continue:
+			return guardElse
 		}
 
 	case *syntax.BlockStmt:
-		return check.isTerminatingList(s.List, "")
+		return check.isTerminatingList(s.List, guardElse)
 
 	case *syntax.IfStmt:
 		if s.Else != nil &&
-			check.isTerminating(s.Then, "") &&
-			check.isTerminating(s.Else, "") {
+			check.terminates(s.Then, "", guardElse) &&
+			check.terminates(s.Else, "", guardElse) {
 			return true
 		}
 
 	case *syntax.SwitchStmt:
-		return check.isTerminatingSwitch(s.Body, label)
+		return check.isTerminatingSwitch(s, label, guardElse)
 
 	case *syntax.SelectStmt:
 		for _, cc := range s.Body {
-			if !check.isTerminatingList(cc.Body, "") || hasBreakList(cc.Body, label, true) {
+			if !check.isTerminatingList(cc.Body, guardElse) || hasBreakList(cc.Body, label, true) {
 				return false
 			}
 
@@ -75,23 +85,24 @@ func (check *Checker) isTerminating(s syntax.Stmt, label string) bool {
 	return false
 }
 
-func (check *Checker) isTerminatingList(list []syntax.Stmt, label string) bool {
+func (check *Checker) isTerminatingList(list []syntax.Stmt, guardElse bool) bool {
 	// trailing empty statements are permitted - skip them
 	for i := len(list) - 1; i >= 0; i-- {
 		if _, ok := list[i].(*syntax.EmptyStmt); !ok {
-			return check.isTerminating(list[i], label)
+			return check.terminates(list[i], "", guardElse)
 		}
 	}
 	return false // all statements are empty
 }
 
-func (check *Checker) isTerminatingSwitch(body []*syntax.CaseClause, label string) bool {
-	hasDefault := false
-	for _, cc := range body {
+func (check *Checker) isTerminatingSwitch(s *syntax.SwitchStmt, label string, guardElse bool) bool {
+	// A valid match is exhaustive even if it has no explicit default.
+	hasDefault := s.Match
+	for _, cc := range s.Body {
 		if cc.Cases == nil {
 			hasDefault = true
 		}
-		if !check.isTerminatingList(cc.Body, "") || hasBreakList(cc.Body, label, true) {
+		if !check.isTerminatingList(cc.Body, guardElse) || hasBreakList(cc.Body, label, true) {
 			return false
 		}
 	}
@@ -110,10 +121,14 @@ func hasBreak(s syntax.Stmt, label string, implicit bool) bool {
 	default:
 		panic("unreachable")
 
-	case *syntax.DeclStmt, *syntax.EmptyStmt, *syntax.ExprStmt,
-		*syntax.SendStmt, *syntax.AssignStmt, *syntax.CallStmt,
-		*syntax.ReturnStmt:
+	case *syntax.DeclStmt, *syntax.EmptyStmt, *syntax.SendStmt,
+		*syntax.CallStmt, *syntax.ReturnStmt:
 		// no chance
+
+	case *syntax.ExprStmt, *syntax.AssignStmt:
+		if t := syntax.TryFromStmt(s); t != nil && t.Handler != nil {
+			return hasBreak(t.Handler, label, implicit)
+		}
 
 	case *syntax.LabeledStmt:
 		return hasBreak(s.Stmt, label, implicit)
@@ -127,6 +142,9 @@ func hasBreak(s syntax.Stmt, label string, implicit bool) bool {
 				return true
 			}
 		}
+
+	case *syntax.GuardStmt:
+		return hasBreak(s.Else, label, implicit)
 
 	case *syntax.BlockStmt:
 		return hasBreakList(s.List, label, implicit)

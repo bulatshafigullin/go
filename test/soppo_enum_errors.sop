@@ -1,0 +1,56 @@
+// errorcheck
+
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package p
+
+type Colour enum { Red; Green; Blue }
+type Other enum { Red; Green }
+type Empty enum {} // ERROR "enum must have at least one variant"
+type Blank enum { _ } // ERROR "enum variant cannot be blank"
+type Duplicate enum {
+	Red
+	Red // ERROR "duplicate enum variant Red"
+}
+
+var _ = Colour{3} // ERROR "enum literals cannot set fields"
+var _ = Colour(Other.Red) // ERROR "cannot convert"
+var _ enum { Anonymous } // ERROR "enum requires a named type declaration"
+
+func incomplete(c Colour) {
+	match c { // ERROR "non-exhaustive match: missing variants Green, Blue"
+	case Colour.Red:
+	}
+}
+
+func wrongCase(c Colour) {
+	match c {
+	case Other.Red: // ERROR "match case must be a variant of Colour"
+	case c: // ERROR "match case must be a variant of Colour"
+	default:
+	}
+}
+
+func duplicateCase(c Colour) {
+	match c {
+	case Colour.Red:
+	case Colour.Red: // ERROR "duplicate match case for Red"
+	default:
+	}
+}
+
+func notAnEnum() {
+	match 1 { // ERROR "match requires a unit enum expression"
+	default:
+	}
+}
+
+func notTerminating(c Colour) int {
+	match c {
+	case Colour.Red:
+		return 1
+	case Colour.Green, Colour.Blue:
+	}
+} // ERROR "missing return"

@@ -25,6 +25,7 @@ import (
 	"cmd/go/internal/imports"
 	"cmd/go/internal/load"
 	"cmd/go/internal/modload"
+	"cmd/go/internal/sopposrc"
 	"cmd/go/internal/str"
 	"cmd/go/internal/vetfile"
 
@@ -441,7 +442,7 @@ func matchMetadata(dir string, info fs.DirEntry) bool {
 
 // matchPotentialSourceFile reports whether info may be relevant to a build operation.
 func matchPotentialSourceFile(dir string, info fs.DirEntry, goVersion string) bool {
-	if strings.HasSuffix(info.Name(), "_test.go") {
+	if sopposrc.IsTest(info.Name()) {
 		return false
 	}
 	if info.Name() == "go.mod" || info.Name() == "go.sum" {
@@ -453,7 +454,7 @@ func matchPotentialSourceFile(dir string, info fs.DirEntry, goVersion string) bo
 			return false
 		}
 	}
-	if strings.HasSuffix(info.Name(), ".go") {
+	if sopposrc.IsSource(info.Name()) {
 		f, err := fsys.Open(filepath.Join(dir, info.Name()))
 		if err != nil {
 			base.Fatal(err)

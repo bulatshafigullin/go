@@ -42,6 +42,7 @@ type environment struct {
 	inTParamList  bool                      // set if inside a type parameter list
 	sig           *Signature                // function signature if inside a function; nil otherwise
 	isPanic       map[*syntax.CallExpr]bool // set of panic call expressions (used for termination check)
+	inGuardElse   bool                      // set while checking a guard's failure block
 	hasLabel      bool                      // set if a function makes use of labels (only ~1% of functions); unused outside functions
 	hasCallOrRecv bool                      // set if an expression contains a function call or channel receive operation
 }
@@ -142,6 +143,7 @@ type Checker struct {
 	imports       []*PkgName                 // list of imported packages
 	dotImportMap  map[dotImportKey]*PkgName  // maps dot-imported objects to the package they were dot-imported through
 	unionTypeSets map[*Union]*_TypeSet       // computed type sets for union types
+	mustUseFuncs  map[*Func]bool             // locally annotated [MustUse] functions and methods
 	usedVars      map[*Var]bool              // set of used variables
 	usedPkgNames  map[*PkgName]bool          // set of used package names
 	mono          monoGraph                  // graph for detecting non-monomorphizable instantiation loops

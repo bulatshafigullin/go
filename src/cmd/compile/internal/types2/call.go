@@ -186,6 +186,14 @@ func (check *Checker) callExpr(x *operand, call *syntax.CallExpr) exprKind {
 	}
 	// x.typ may be generic
 
+	if call.ArgNames != nil && (x.mode() == typexpr || x.mode() == builtin) {
+		check.error(call, InvalidCall, "named arguments are not allowed in conversions or built-in calls")
+		check.use(call.ArgList...)
+		x.invalidate()
+		x.expr = call
+		return statement
+	}
+
 	switch x.mode() {
 	case invalid:
 		check.use(call.ArgList...)
@@ -327,7 +335,24 @@ func (check *Checker) callExpr(x *operand, call *syntax.CallExpr) exprKind {
 		}
 		return nil
 	}
-	args, atargs := check.genericExprList(targetAt, call.ArgList)
+	argList := call.ArgList
+	if call.ArgNames != nil {
+		argList = check.orderNamedArgs(call, sig)
+		if argList == nil {
+			check.use(call.ArgList...)
+			x.invalidate()
+			x.expr = call
+			return statement
+		}
+		call.OrderedArgs = argList
+	}
+	args, atargs := check.genericExprList(targetAt, argList)
+	if call.ArgNames != nil && len(args) != len(argList) {
+		check.error(call, WrongArgCount, "a named call cannot take a multi-valued argument")
+		x.invalidate()
+		x.expr = call
+		return statement
+	}
 	sig = check.arguments(call, sig, targs, xlist, args, atargs)
 
 	if wasGeneric && sig.TypeParams().Len() == 0 {
@@ -704,6 +729,7 @@ var cgoPrefixes = [...]string{
 }
 
 func (check *Checker) selector(x *operand, e *syntax.SelectorExpr, wantType bool) {
+	e.EnumVariant = 0
 	// these must be declared before the "goto Error" statements
 	var (
 		obj      Object
@@ -836,6 +862,10 @@ func (check *Checker) selector(x *operand, e *syntax.SelectorExpr, wantType bool
 	if wantType {
 		check.errorf(e.Sel, NotAType, "%s is not a type", syntax.Expr(e))
 		goto Error
+	}
+
+	if x.mode() == typexpr && check.enumSelector(x, e) {
+		return
 	}
 
 	// Additionally, if x.typ is a pointer type, selecting implicitly dereferences the value, meaning

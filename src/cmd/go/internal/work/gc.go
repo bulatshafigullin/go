@@ -26,6 +26,7 @@ import (
 	"cmd/go/internal/fsys"
 	"cmd/go/internal/gover"
 	"cmd/go/internal/load"
+	"cmd/go/internal/sopposrc"
 	"cmd/go/internal/str"
 	"cmd/internal/pathcache"
 	"cmd/internal/quoted"
@@ -364,7 +365,7 @@ func (a *Action) trimpath() string {
 				path = filepath.Join(a.Package.Dir, path)
 			}
 			base := filepath.Base(path)
-			isGo := strings.HasSuffix(filename, ".go") || strings.HasSuffix(filename, ".s")
+			isGo := sopposrc.IsSource(filename) || strings.HasSuffix(filename, ".s")
 			isCgo := cgoFiles[filename] || !isGo
 			if fsys.Replaced(path) {
 				if isCgo {

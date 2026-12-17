@@ -1,0 +1,100 @@
+# Enums and their variant lists survive package export and import.
+go run ./cmd
+stderr '^go 0$'
+
+# A private variant still counts for exhaustiveness outside its package.
+! go build ./missing
+stderr 'non-exhaustive match: missing variants hidden'
+! go build ./private
+stderr 'cannot refer to unexported enum variant hidden'
+
+# Plain Go may carry enum values, but does not recognize variant selectors.
+! go build ./goselector
+stderr 'Color.Green undefined'
+! go build ./badsyntax
+stderr 'cannot fallthrough in match'
+
+-- go.mod --
+module example.com/enums
+
+go 1.28
+-- colors/enum.sop --
+package colors
+
+type Color enum { Red; Green; Blue }
+type Token enum { hidden; Visible }
+
+func Pass(c Color) Color { return c }
+func GetToken() Token { return Token.hidden }
+-- cmd/main.sop --
+package main
+
+import "example.com/enums/colors"
+
+func describe(c colors.Color) string {
+	match c {
+	case colors.Color.Red, colors.Color.Blue:
+		return "stop"
+	case colors.Color.Green:
+		return "go"
+	}
+}
+
+func tokenCount() int {
+	match colors.GetToken() {
+	case colors.Token.Visible:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func main() {
+	println(describe(carry(colors.Pass(colors.Color.Green))), tokenCount())
+}
+-- cmd/carry.go --
+package main
+
+import "example.com/enums/colors"
+
+func carry(c colors.Color) colors.Color {
+	enum, match := c, c
+	if enum != match {
+		panic("wrong value")
+	}
+	return match
+}
+-- missing/missing.sop --
+package missing
+
+import "example.com/enums/colors"
+
+func f(t colors.Token) {
+	match t {
+	case colors.Token.Visible:
+	}
+}
+-- private/private.sop --
+package private
+
+import "example.com/enums/colors"
+
+var _ = colors.Token.hidden
+-- goselector/selector.go --
+package goselector
+
+import "example.com/enums/colors"
+
+var _ = colors.Color.Green
+-- badsyntax/fallthrough.sop --
+package badsyntax
+
+type Flag enum { Off; On }
+
+func f(flag Flag) {
+	match flag {
+	case Flag.Off:
+		fallthrough
+	case Flag.On:
+	}
+}

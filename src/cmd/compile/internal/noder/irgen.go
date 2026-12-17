@@ -56,6 +56,9 @@ func checkFiles(m posMap, noders []*noder) (*types2.Package, *types2.Info, map[*
 	var midwayDispatchers map[*syntax.FuncDecl]bool
 	var initOrderPlan *midway.InitOrderPlan
 
+	attributes := prepareSoppoAttributes(m, files)
+	base.ExitIfErrors()
+
 recheck:
 	// typechecking
 	ctxt := types2.NewContext()
@@ -109,6 +112,7 @@ recheck:
 	if err != nil {
 		base.FatalfAt(src.NoXPos, "conf.Check error: %v", err)
 	}
+	validateAttributeTypes(m, attributes)
 
 	// Check for anonymous interface cycles (#56103).
 	// TODO(gri) move this code into the type checkers (types2 and go/types)
@@ -228,6 +232,9 @@ recheck:
 	if len(base.Debug.AstDump) > 0 {
 		dumpSyntax(pkg, info, files, "midway after recheck")
 	}
+
+	exportSoppoAttributes(files, info)
+	lowerSoppoStatements(pkg, info, files)
 
 	// Rewrite range over function to explicit function calls
 	// with the loop bodies converted into new implicit closures.

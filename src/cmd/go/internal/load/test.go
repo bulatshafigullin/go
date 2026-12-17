@@ -14,6 +14,7 @@ import (
 	"go/parser"
 	"go/token"
 	"internal/lazytemplate"
+	"io"
 	"maps"
 	"path/filepath"
 	"runtime"
@@ -753,7 +754,15 @@ func (t *testFuncs) load(fset *token.FileSet, filename, pkg string, doImport, se
 		return err
 	}
 	defer src.Close()
-	f, err := parser.ParseFile(fset, filename, src, parser.ParseComments|parser.SkipObjectResolution)
+	var input any = src
+	if strings.HasSuffix(filename, ".sop") {
+		data, err := io.ReadAll(src)
+		if err != nil {
+			return err
+		}
+		input = soppoTestSource(filename, data)
+	}
+	f, err := parser.ParseFile(fset, filename, input, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return err
 	}

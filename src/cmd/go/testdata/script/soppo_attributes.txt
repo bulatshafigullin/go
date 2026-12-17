@@ -1,0 +1,164 @@
+# Runtime attributes are type checked and registered across package boundaries.
+go run ./cmd
+stderr '^attributes ok$'
+go test -vet=off -v ./lib
+stdout '^--- PASS: TestAnnotation$|^--- PASS: TestAnnotation '
+
+# MustUse travels through export data but applies only to Soppo callers.
+! go build ./discard
+stderr 'unused result of \[MustUse\] function Build'
+stderr 'unused result of \[MustUse\] function Clone'
+! go build ./badfield
+stderr 'cannot use .* as bool value in struct literal'
+! go build ./notstruct
+stderr 'attribute value must be a struct'
+! go build ./noimport
+stderr 'typed attributes require a named import'
+
+-- go.mod --
+module example.com/attrs
+
+go 1.28
+
+require github.com/halcyonnouveau/soppo/runtime v0.0.0
+
+replace github.com/halcyonnouveau/soppo/runtime => ./attrrt
+-- attrrt/go.mod --
+module github.com/halcyonnouveau/soppo/runtime
+
+go 1.28
+-- attrrt/attrs.go --
+package runtime
+
+var attrs = map[[2]string][]any{}
+
+func RegisterAttr(target, field string, metadata any) {
+	key := [2]string{target, field}
+	attrs[key] = append(attrs[key], metadata)
+}
+
+func GetAttrs[T any](target, field string) []T {
+	var found []T
+	for _, v := range attrs[[2]string{target, field}] {
+		if t, ok := v.(T); ok {
+			found = append(found, t)
+		}
+	}
+	return found
+}
+-- meta/meta.go --
+package meta
+
+type Note struct { Text string; Required bool }
+-- lib/lib.sop --
+package lib
+
+import (
+	rt "github.com/halcyonnouveau/soppo/runtime"
+	"example.com/attrs/meta"
+)
+
+[meta.Note{Text: "first"}]
+[meta.Note{Text: "second"}] [MustUse]
+func Build[T any](v T) T { return v }
+
+type (
+	[meta.Note{Text: "type"}]
+	Item struct {
+		[meta.Note{Text: "id", Required: true}]
+		ID int
+	}
+)
+
+[meta.Note{Text: "method"}] [MustUse]
+func (x Item) Clone() Item { return x }
+
+type State enum {
+	[meta.Note{Text: "initial"}]
+	Ready
+	Done
+}
+-- lib/lib_test.sop --
+package lib
+
+import (
+	"testing"
+	soppo "github.com/halcyonnouveau/soppo/runtime"
+	"example.com/attrs/meta"
+)
+
+[meta.Note{Text: "test"}] func TestAnnotation(t *testing.T) {
+	attrs := soppo.GetAttrs[meta.Note]("lib.TestAnnotation", "")
+	if len(attrs) != 1 || attrs[0].Text != "test" {
+		t.Fatal(attrs)
+	}
+}
+-- cmd/main.sop --
+package main
+
+import (
+	"example.com/attrs/lib"
+	"example.com/attrs/meta"
+	"github.com/halcyonnouveau/soppo/runtime"
+)
+
+func main() {
+	group := runtime.GetAttrs[meta.Note]("lib.Build", "")
+	if len(group) != 2 || group[0].Text != "first" || group[1].Text != "second" {
+		panic("wrong registration order")
+	}
+	field := runtime.GetAttrs[meta.Note]("lib.Item", "ID")
+	if len(field) != 1 || field[0] != (meta.Note{Text: "id", Required: true}) {
+		panic("wrong field metadata")
+	}
+	for _, entry := range [][3]string{{"lib.Item", "", "type"}, {"lib.Item.Clone", "", "method"}, {"lib.State", "Ready", "initial"}} {
+		attrs := runtime.GetAttrs[meta.Note](entry[0], entry[1])
+		if len(attrs) != 1 || attrs[0].Text != entry[2] {
+			panic("missing declaration attribute")
+		}
+	}
+	if lib.Build(3) != 3 || (lib.Item{ID: 1}).Clone().ID != 1 {
+		panic("attribute changed call behavior")
+	}
+	plainGo()
+	println("attributes ok")
+}
+-- cmd/ordinary.go --
+package main
+
+import "example.com/attrs/lib"
+
+func plainGo() { lib.Build(1) }
+-- discard/bad.sop --
+package discard
+
+import "example.com/attrs/lib"
+
+func f() {
+	lib.Build[int](3)
+	defer (lib.Item{}).Clone()
+}
+-- badfield/bad.sop --
+package badfield
+
+import (
+	"example.com/attrs/meta"
+	"github.com/halcyonnouveau/soppo/runtime"
+)
+
+[meta.Note{Required: "yes"}]
+func example() {}
+-- notstruct/bad.sop --
+package notstruct
+
+import "github.com/halcyonnouveau/soppo/runtime"
+
+[[]string{"not metadata"}]
+func example() {}
+-- noimport/bad.sop --
+package noimport
+
+type Tag struct{}
+
+[Tag]
+func example() {}

@@ -15,6 +15,7 @@ import (
 	"cmd/go/internal/cfg"
 	"cmd/go/internal/load"
 	"cmd/go/internal/modload"
+	"cmd/go/internal/sopposrc"
 	"cmd/go/internal/str"
 	"cmd/go/internal/work"
 )
@@ -98,7 +99,7 @@ func runRun(ctx context.Context, cmd *base.Command, args []string) {
 	}()
 
 	i := 0
-	for i < len(args) && strings.HasSuffix(args[i], ".go") {
+	for i < len(args) && sopposrc.IsSource(args[i]) {
 		i++
 	}
 	pkgOpts := load.PackageOpts{MainOnly: true}
@@ -106,10 +107,10 @@ func runRun(ctx context.Context, cmd *base.Command, args []string) {
 	if i > 0 {
 		files := args[:i]
 		for _, file := range files {
-			if strings.HasSuffix(file, "_test.go") {
+			if sopposrc.IsTest(file) {
 				// GoFilesPackage is going to assign this to TestGoFiles.
 				// Reject since it won't be part of the build.
-				base.Fatalf("go: cannot run *_test.go files (%s)", file)
+				base.Fatalf("go: cannot run *_test%s files (%s)", filepath.Ext(file), file)
 			}
 		}
 		p = load.GoFilesPackage(moduleLoader, ctx, pkgOpts, files)
@@ -166,7 +167,7 @@ func runRun(ctx context.Context, cmd *base.Command, args []string) {
 			}
 			base.Fatalf("go: no suitable source files%s", hint)
 		}
-		p.Internal.ExeName = src[:len(src)-len(".go")]
+		p.Internal.ExeName = strings.TrimSuffix(src, filepath.Ext(src))
 	} else {
 		p.Internal.ExeName = p.DefaultExecName()
 	}
@@ -180,19 +181,19 @@ func runRun(ctx context.Context, cmd *base.Command, args []string) {
 // shouldUseOutsideModuleMode returns whether 'go run' will load packages in
 // module-aware mode, ignoring the go.mod file in the current directory. It
 // returns true if the first argument contains "@", does not begin with "-"
-// (resembling a flag) or end with ".go" (a file). The argument must not be a
+// (resembling a flag) or end with a source extension. The argument must not be a
 // local or absolute file path.
 //
 // These rules are slightly different than other commands. Whether or not
-// 'go run' uses this mode, it interprets arguments ending with ".go" as files
-// and uses arguments up to the last ".go" argument to comprise the package.
-// If there are no ".go" arguments, only the first argument is interpreted
+// 'go run' uses this mode, it interprets .go and .sop arguments as files
+// and uses the leading file arguments to comprise the package.
+// If there are no file arguments, only the first argument is interpreted
 // as a package path, since there can be only one package.
 func shouldUseOutsideModuleMode(args []string) bool {
 	// NOTE: "@" not allowed in import paths, but it is allowed in non-canonical
 	// versions.
 	return len(args) > 0 &&
-		!strings.HasSuffix(args[0], ".go") &&
+		!sopposrc.IsSource(args[0]) &&
 		!strings.HasPrefix(args[0], "-") &&
 		strings.Contains(args[0], "@") &&
 		!build.IsLocalImport(args[0]) &&

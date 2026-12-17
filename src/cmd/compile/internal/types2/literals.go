@@ -158,6 +158,17 @@ func (check *Checker) compositeLit(T *target, x *operand, e *syntax.CompositeLit
 		if len(e.ElemList) == 0 {
 			break
 		}
+		if enumField(utyp) != nil {
+			check.error(e, InvalidLitField, "enum literals cannot set fields; use an enum variant")
+			for _, elem := range e.ElemList {
+				if kv, ok := elem.(*syntax.KeyValueExpr); ok {
+					elem = kv.Value
+				}
+				check.use(elem)
+			}
+			x.invalidate()
+			return
+		}
 		// Convention for error messages on invalid struct literals:
 		// we mention the struct type only if it clarifies the error
 		// (e.g., a duplicate field error doesn't need the struct type).

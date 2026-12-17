@@ -61,6 +61,8 @@ func StartPos(n Node) Pos {
 			return n.Pos()
 		case *CallExpr:
 			m = n.Fun
+		case *TryExpr:
+			m = n.X
 		case *ListExpr:
 			if len(n.ElemList) > 0 {
 				m = n.ElemList[0]
@@ -216,6 +218,13 @@ func EndPos(n Node) Pos {
 				continue
 			}
 			m = n.Fun
+		case *TryExpr:
+			if n.Handler != nil {
+				m = n.Handler
+				continue
+			}
+			p := n.Pos()
+			return MakePos(p.Base(), p.Line(), p.Col()+1)
 		case *ListExpr:
 			if l := lastExpr(n.ElemList); l != nil {
 				m = l
@@ -230,6 +239,8 @@ func EndPos(n Node) Pos {
 			m = n.Elem
 		case *DotsType:
 			m = n.Elem
+		case *EnumType:
+			return n.Rbrace
 		case *StructType:
 			if l := lastField(n.FieldList); l != nil {
 				m = l
@@ -287,6 +298,8 @@ func EndPos(n Node) Pos {
 				p := EndPos(n.Lhs)
 				return MakePos(p.Base(), p.Line(), p.Col()+2)
 			}
+		case *GuardStmt:
+			m = n.Else
 		case *BranchStmt:
 			if n.Label != nil {
 				m = n.Label
